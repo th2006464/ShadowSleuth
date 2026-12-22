@@ -14,13 +14,15 @@ data class ImageMetadata(
     val dateAdded: Long,
     val width: Int,
     val height: Int,
-    val mimeType: String
+    val mimeType: String,
+    /** MediaStore DATE_MODIFIED(秒)。用于指纹缓存失效判断。 */
+    val dateModifiedSec: Long = 0L
 ) {
     val formattedSize: String
         get() = formatBytes(sizeBytes)
 
     val formattedDimensions: String
-        get() = "${width} × ${height}"
+        get() = "${width} × $height"
 
     companion object {
         fun formatBytes(bytes: Long): String {

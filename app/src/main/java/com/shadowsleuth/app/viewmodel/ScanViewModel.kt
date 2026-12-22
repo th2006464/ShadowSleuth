@@ -4,17 +4,22 @@ import android.app.Application
 import android.app.RecoverableSecurityException
 import android.content.Context
 import android.content.IntentSender
-import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.shadowsleuth.app.data.AppPreferences
-import com.shadowsleuth.app.data.DHashCalculator
 import com.shadowsleuth.app.data.DuplicateFinder
+import com.shadowsleuth.app.data.GroupSortKey
+import com.shadowsleuth.app.data.FingerprintLoader
+import com.shadowsleuth.app.data.HashCacheStore
 import com.shadowsleuth.app.data.ImageScanner
+import com.shadowsleuth.app.data.engine.Fingerprint
+import com.shadowsleuth.app.data.engine.Matcher
 import com.shadowsleuth.app.data.model.DuplicateGroup
 import com.shadowsleuth.app.data.model.ImageMetadata
+import com.shadowsleuth.app.data.model.SearchMatch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -22,46 +27,54 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * 扫描状态
+ * 扫描状态。phase: query(读取相册)/ fingerprint(计算指纹)/ match(匹配聚类)
  */
 sealed class ScanState {
     data object Idle : ScanState()
-    data class Scanning(val scanned: Int, val message: String = "") : ScanState()
-    data class Complete(val images: List<ImageMetadata>, val groups: List<DuplicateGroup>) : ScanState()
+    data class Scanning(
+        val phase: String,
+        val progress: Int,
+        val total: Int
+    ) : ScanState()
+
+    data class Complete(
+        val images: List<ImageMetadata>,
+        val groups: List<DuplicateGroup>,
+        val cachedHits: Int
+    ) : ScanState()
+
     data class Error(val message: String) : ScanState()
 }
 
 /**
- * 搜索状态
+ * 搜索状态(单图搜索)。
  */
 sealed class SearchState {
     data object Idle : SearchState()
-    data object NoSample : SearchState()
-    data class Ready(val sample: ImageMetadata, val groups: List<DuplicateGroup>) : SearchState()
-    data class Error(val message: String) : SearchState()
-}
+    data class Computing(val progress: Int, val total: Int, val message: String) : SearchState()
+    data class Ready(
+        val sample: ImageMetadata,
+        val matches: List<SearchMatch>
+    ) : SearchState()
 
-/**
- * dHash 扫描状态
- */
-sealed class DHashScanState {
-    data object Idle : DHashScanState()
-    data class Computing(val computed: Int, val total: Int, val phase: String = "") : DHashScanState()
-    data class Complete(val groups: List<DuplicateGroup>) : DHashScanState()
-    data class Error(val message: String) : DHashScanState()
+    data class Error(val message: String) : SearchState()
 }
 
 class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
     private val scanner = ImageScanner(application)
     private val finder = DuplicateFinder()
+    private val loader = FingerprintLoader(application)
+    private val cacheStore = HashCacheStore(application)
     private val appPreferences = AppPreferences(application)
 
-    /** 删除权限开关状态（默认 false，必须用户手动开启） */
+    // ── 偏好 ────────────────────────────────────────────────────────────────
+
     val deletePermissionEnabled: StateFlow<Boolean> = appPreferences.deletePermissionEnabled
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -69,23 +82,37 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { appPreferences.setDeletePermissionEnabled(enabled) }
     }
 
+    val minSizeKb: StateFlow<Int> = appPreferences.minSizeKb
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 50)
+
+    fun setMinSizeKb(kb: Int) {
+        viewModelScope.launch { appPreferences.setMinSizeKb(kb) }
+    }
+
+    val sensitivity: StateFlow<Matcher.Sensitivity> = appPreferences.sensitivity
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Matcher.Sensitivity.BALANCED)
+
+    fun setSensitivity(value: Matcher.Sensitivity) {
+        viewModelScope.launch { appPreferences.setSensitivity(value) }
+    }
+
+    val sortKey: StateFlow<GroupSortKey> = appPreferences.sortKey
+        .stateIn(viewModelScope, SharingStarted.Eagerly, GroupSortKey.SIMILARITY)
+
+    val sortAscending: StateFlow<Boolean> = appPreferences.sortAscending
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setSort(key: GroupSortKey, ascending: Boolean) {
+        viewModelScope.launch { appPreferences.setSort(key, ascending) }
+    }
+
+    // ── 状态 ────────────────────────────────────────────────────────────────
+
     private val _scanState = MutableStateFlow<ScanState>(ScanState.Idle)
     val scanState: StateFlow<ScanState> = _scanState.asStateFlow()
 
-    private val _searchState = MutableStateFlow<SearchState>(SearchState.NoSample)
+    private val _searchState = MutableStateFlow<SearchState>(SearchState.Idle)
     val searchState: StateFlow<SearchState> = _searchState.asStateFlow()
-
-    private val _dHashScanState = MutableStateFlow<DHashScanState>(DHashScanState.Idle)
-    val dHashScanState: StateFlow<DHashScanState> = _dHashScanState.asStateFlow()
-
-    private val _minSizeKb = MutableStateFlow(50)
-    val minSizeKb: StateFlow<Int> = _minSizeKb.asStateFlow()
-
-    private val _matchByFilename = MutableStateFlow(true)
-    val matchByFilename: StateFlow<Boolean> = _matchByFilename.asStateFlow()
-
-    private val _matchBySize = MutableStateFlow(true)
-    val matchBySize: StateFlow<Boolean> = _matchBySize.asStateFlow()
 
     private val _scrollToTopResults = MutableSharedFlow<Unit>()
     val scrollToTopResults: SharedFlow<Unit> = _scrollToTopResults.asSharedFlow()
@@ -101,232 +128,289 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         val onError: (String) -> Unit
     )
 
-    private var allImages: List<ImageMetadata> = emptyList()
+    // ── 库数据与缓存 ────────────────────────────────────────────────────────
 
-    /** 已计算好的 dHash 缓存：图片 id → dHash */
-    private var dHashCache: MutableMap<Long, Long> = mutableMapOf()
+    private var libraryImages: List<ImageMetadata> = emptyList()
+    private var libraryFingerprints: List<Fingerprint> = emptyList()
 
-    /** 对外暴露缓存条目数，用于 UI 展示 */
-    private val _dHashCacheSize = MutableStateFlow(0)
-    val dHashCacheSize: StateFlow<Int> = _dHashCacheSize.asStateFlow()
+    /** 指纹库是否已按当前 libraryImages 构建完成 */
+    private var libraryIndexed = false
 
-    /** 缓存占用内存估算（字节） */
-    private val _dHashCacheBytes = MutableStateFlow(0L)
-    val dHashCacheBytes: StateFlow<Long> = _dHashCacheBytes.asStateFlow()
+    /** 指纹持久化缓存:id → 条目(并发安全:IO 线程落盘与主线程清缓存可能交错) */
+    private var scanCache: MutableMap<Long, HashCacheStore.CacheEntry> =
+        java.util.concurrent.ConcurrentHashMap()
 
-    /** 缓存创建时间（毫秒时间戳），0 表示未创建 */
-    private val _dHashCacheCreatedAt = MutableStateFlow(0L)
-    val dHashCacheCreatedAt: StateFlow<Long> = _dHashCacheCreatedAt.asStateFlow()
+    private val _cacheSize = MutableStateFlow(0)
+    val cacheSize: StateFlow<Int> = _cacheSize.asStateFlow()
 
-    /** 清空 dHash 缓存，同时重置 dHash 扫描状态 */
-    fun clearDHashCache() {
-        dHashCache.clear()
-        _dHashCacheSize.value = 0
-        _dHashCacheBytes.value = 0L
-        _dHashCacheCreatedAt.value = 0L
-        _dHashScanState.value = DHashScanState.Idle
+    private val _cacheSavedAt = MutableStateFlow(0L)
+    val cacheSavedAt: StateFlow<Long> = _cacheSavedAt.asStateFlow()
+
+    private var scanJob: Job? = null
+    private var searchJob: Job? = null
+
+    init {
+        // 冷启动异步加载缓存,不阻塞 UI
+        viewModelScope.launch {
+            scanCache = java.util.concurrent.ConcurrentHashMap(cacheStore.load())
+            _cacheSize.value = scanCache.size
+        }
     }
 
-    fun setMinSize(kb: Int) {
-        _minSizeKb.value = kb
+    /** 清空指纹缓存(内存 + 磁盘)。 */
+    fun clearCache() {
+        scanCache.clear()
+        _cacheSize.value = 0
+        _cacheSavedAt.value = 0L
+        cacheStore.clearSync()
     }
 
-    fun setMatchOptions(filename: Boolean, size: Boolean) {
-        _matchByFilename.value = filename
-        _matchBySize.value = size
+    fun scrollToTopResults() {
+        viewModelScope.launch { _scrollToTopResults.emit(Unit) }
     }
+
+    fun cancelScan() {
+        scanJob?.cancel()
+        scanJob = null
+        _scanState.value = ScanState.Idle
+    }
+
+    fun cancelSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        if (_searchState.value is SearchState.Computing) {
+            _searchState.value = SearchState.Idle
+        }
+    }
+
+    // ── 全库扫描 ───────────────────────────────────────────────────────────
 
     fun startScan() {
-        viewModelScope.launch {
-            _scanState.value = ScanState.Scanning(0)
+        if (_scanState.value is ScanState.Scanning) return
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
+            var validIds: HashSet<Long>? = null
             try {
-                allImages = scanner.scanAllImages(
-                    minSizeBytes = minSizeKb.value * 1024L,
-                    onProgress = { count ->
-                        _scanState.value = ScanState.Scanning(count, "已扫描 $count 张图片")
+                _scanState.value = ScanState.Scanning("query", 0, 0)
+
+                val minSize = minSizeKb.value * 1024L
+                libraryImages = scanner.scanAllImages(minSizeBytes = minSize) { count ->
+                    _scanState.value = ScanState.Scanning("query", count, 0)
+                }
+
+                // 查询完成后即确定有效 id 集,供增量落盘修剪失效条目
+                validIds = HashSet<Long>(libraryImages.size * 2)
+                libraryImages.forEach { validIds.add(it.id) }
+                val ids = validIds
+
+                // 指纹阶段:每批算完立即并入内存缓存,每 ~1000 张落盘一次;
+                // 中断(暂停)后再扫描会命中缓存,从断点继续,不重算已完成部分
+                var sinceLastSave = 0
+                val (fingerprints, cacheHits) = loader.computeBatch(
+                    images = libraryImages,
+                    cache = scanCache,
+                    onProgress = { done, total ->
+                        _scanState.value = ScanState.Scanning("fingerprint", done, total)
+                    },
+                    onCheckpoint = { chunk ->
+                        chunk.forEach { (img, fp) ->
+                            scanCache[img.id] = HashCacheStore.CacheEntry(
+                                id = img.id,
+                                sizeBytes = img.sizeBytes,
+                                dateModifiedSec = img.dateModifiedSec,
+                                fingerprint = fp
+                            )
+                        }
+                        _cacheSize.value = scanCache.size
+                        sinceLastSave += chunk.size
+                        if (sinceLastSave >= 1000) {
+                            sinceLastSave = 0
+                            cacheStore.save(scanCache, ids)
+                            _cacheSavedAt.value = System.currentTimeMillis()
+                        }
                     }
                 )
-                val groups = finder.findDuplicates(
-                    allImages,
-                    matchByFilename = matchByFilename.value,
-                    matchBySize = matchBySize.value
+
+                // 最终落盘(幂等;onCheckpoint 已并入绝大部分条目)
+                _cacheSize.value = scanCache.size
+                _cacheSavedAt.value = System.currentTimeMillis()
+                cacheStore.save(scanCache, ids)
+
+                // 过滤未成功的指纹,保持与元数据一一对应
+                val pairs = fingerprints.mapIndexedNotNull { i, fp ->
+                    fp?.let { libraryImages[i] to it }
+                }
+                libraryImages = pairs.map { it.first }
+                libraryFingerprints = pairs.map { it.second }
+                libraryIndexed = true
+
+                _scanState.value = ScanState.Scanning("match", 0, libraryFingerprints.size)
+                val groups = finder.findDuplicateGroups(
+                    fingerprints = libraryFingerprints,
+                    images = libraryImages,
+                    sensitivity = sensitivity.value,
+                    onProgress = { checked, total ->
+                        _scanState.value = ScanState.Scanning("match", checked, total)
+                    }
                 )
-                _scanState.value = ScanState.Complete(allImages, groups)
+
+                _scanState.value = ScanState.Complete(libraryImages, groups, cacheHits)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // 暂停/取消:把已算出的指纹立即持久化,下次扫描断点续算。
+                // 协程已取消,落盘必须在 NonCancellable 里完成,否则会被跳过。
+                validIds?.let { ids ->
+                    kotlinx.coroutines.withContext(
+                        kotlinx.coroutines.NonCancellable + Dispatchers.IO
+                    ) {
+                        runCatching { cacheStore.save(scanCache, ids) }
+                    }
+                    _cacheSize.value = scanCache.size
+                    _cacheSavedAt.value = System.currentTimeMillis()
+                }
+                _scanState.value = ScanState.Idle
             } catch (e: Exception) {
                 _scanState.value = ScanState.Error(e.message ?: "扫描失败")
             }
         }
     }
 
+    // ── 单图搜索 ───────────────────────────────────────────────────────────
+
     /**
-     * dHash 全量扫描：计算所有图片的 dHash 并找出相似组
-     * 相似组追加到当前 ScanState.Complete 的 groups 中
-     *
-     * 性能优化（v1.3.0）：
-     * - 使用 computeBatch() 批量计算，复用已知宽高，节省一遍 openInputStream
-     * - 使用 Semaphore 控制并发解码数（默认 16），避免多图同时解码导致 OOM
-     * - 使用 findDuplicatesByDHashBatched() 分桶索引，O(n²) 降至近 O(n)
-     * - 所有耗时操作在 Dispatchers.Default/IO，不阻塞主线程
-     * - 协程 yield() 支持取消传播
+     * 以内容指纹为核心的单图搜索:
+     * 1. 计算样本指纹(不依赖文件名/大小,修复"改名后识别不到");
+     * 2. 必要时补算库内缺失指纹(带进度);
+     * 3. 多特征匹配 + 像素级复核,输出带分数的排序结果。
      */
-    fun startDHashScan() {
-        viewModelScope.launch {
-            _dHashScanState.value = DHashScanState.Computing(0, 0, "preparing")
+    fun searchSample(sample: ImageMetadata) {
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
             try {
-                // 确保已扫描
-                if (allImages.isEmpty()) {
-                    allImages = scanner.scanAllImages(minSizeBytes = minSizeKb.value * 1024L)
-                }
-                val context = getApplication<Application>()
-                val total = allImages.size
+                _searchState.value = SearchState.Computing(0, 0, "正在分析样本…")
 
-                // Phase 1: 批量计算 dHash（复用已知宽高，节省 15000 次文件打开）
-                _dHashScanState.value = DHashScanState.Computing(0, total, "computing")
-                val hashMap = DHashCalculator.computeBatch(
-                    context = context,
-                    images = allImages,
-                    onProgress = { computed, _ ->
-                        _dHashScanState.value = DHashScanState.Computing(computed, total, "computing")
+                // 样本指纹:优先缓存(样本可能就是库内图片)
+                val sampleFp: Fingerprint = loader.compute(sample.uri, sample.width, sample.height)
+                    ?: run {
+                        _searchState.value =
+                            SearchState.Error("无法读取该图片,可能格式不受支持")
+                        return@launch
                     }
-                )
 
-                // 更新缓存
-                dHashCache = hashMap.toMutableMap()
-                _dHashCacheSize.value = hashMap.size
-                _dHashCacheBytes.value = hashMap.size * 48L
-                _dHashCacheCreatedAt.value = System.currentTimeMillis()
-
-                // Phase 2: 分桶索引 + 滑动窗口比较
-                _dHashScanState.value = DHashScanState.Computing(total, total, "comparing")
-                val dHashGroups = finder.findDuplicatesByDHashBatched(
-                    hashMap = hashMap,
-                    images = allImages,
-                    onPhase = { phase, progress, total ->
-                        if (phase == "compare") {
-                            _dHashScanState.value = DHashScanState.Computing(progress, total, "comparing")
+                // 库数据
+                if (libraryImages.isEmpty()) {
+                    libraryImages = scanner.scanAllImages(
+                        minSizeBytes = minSizeKb.value * 1024L
+                    )
+                }
+                if (!libraryIndexed) {
+                    val (fingerprints, _) = loader.computeBatch(
+                        images = libraryImages,
+                        cache = scanCache,
+                        onProgress = { done, total ->
+                            _searchState.value =
+                                SearchState.Computing(done, total, "正在建立指纹库…")
+                        }
+                    )
+                    val validIds = HashSet<Long>(libraryImages.size * 2)
+                    libraryImages.forEach { validIds.add(it.id) }
+                    fingerprints.forEachIndexed { i, fp ->
+                        if (fp != null) {
+                            val img = libraryImages[i]
+                            scanCache[img.id] = HashCacheStore.CacheEntry(
+                                id = img.id,
+                                sizeBytes = img.sizeBytes,
+                                dateModifiedSec = img.dateModifiedSec,
+                                fingerprint = Fingerprint(
+                                    imageId = img.id,
+                                    aHash = fp.aHash,
+                                    dHash = fp.dHash,
+                                    dHashV = fp.dHashV,
+                                    pHash = fp.pHash
+                                )
+                            )
                         }
                     }
+                    _cacheSize.value = scanCache.size
+                    _cacheSavedAt.value = System.currentTimeMillis()
+                    cacheStore.save(scanCache, validIds)
+
+                    val pairs = fingerprints.mapIndexedNotNull { i, fp ->
+                        fp?.let { libraryImages[i] to it }
+                    }
+                    libraryImages = pairs.map { it.first }
+                    libraryFingerprints = pairs.map { it.second }
+                    libraryIndexed = true
+                }
+
+                _searchState.value = SearchState.Computing(0, 0, "正在匹配…")
+                var matches = finder.findMatchesForSample(
+                    sample = sampleFp,
+                    sampleImage = sample,
+                    fingerprints = libraryFingerprints,
+                    images = libraryImages,
+                    sensitivity = sensitivity.value
                 )
 
-                _dHashScanState.value = DHashScanState.Complete(dHashGroups)
-
-                // 将 dHash 结果追加到 ScanState.Complete（增量合并，避免大列表双重遍历）
-                val currentScan = _scanState.value
-                if (currentScan is ScanState.Complete) {
-                    // dHash 分组使用新 UUID，不会与已有分组冲突，直接追加
-                    val merged = currentScan.groups + dHashGroups
-                    _scanState.value = ScanState.Complete(currentScan.images, merged)
-                } else {
-                    val groups = finder.findDuplicates(
-                        allImages,
-                        matchByFilename = matchByFilename.value,
-                        matchBySize = matchBySize.value
-                    ) + dHashGroups
-                    _scanState.value = ScanState.Complete(allImages, groups)
+                // 像素级复核:剔除哈希撞车的误报,融合出更可信的分数。
+                // 样本 32×32 灰度只解码一次;候选按分数截断,控制解码量。
+                val sampleGray = loader.decodeForVerification(
+                    sample.uri, sample.width, sample.height
+                )
+                if (sampleGray != null && matches.isNotEmpty()) {
+                    val refined = mutableListOf<SearchMatch>()
+                    val toVerify = matches.take(MAX_PIXEL_VERIFY)
+                    for ((idx, match) in toVerify.withIndex()) {
+                        val gray = loader.decodeForVerification(
+                            match.image.uri, match.image.width, match.image.height
+                        ) ?: continue
+                        val pixelScore = Matcher.pixelSimilarity(sampleGray, gray)
+                        Matcher.refineWithPixels(toPairMatch(sampleFp, match), pixelScore)
+                            ?.let { refined.add(match.copy(grade = it.grade, score = it.score)) }
+                        if (idx % 10 == 0) {
+                            _searchState.value =
+                                SearchState.Computing(idx + 1, toVerify.size, "正在复核候选…")
+                        }
+                    }
+                    refined.addAll(matches.drop(MAX_PIXEL_VERIFY))
+                    matches = refined.sortedWith(
+                        compareByDescending<SearchMatch> { it.grade }
+                            .thenByDescending { it.score }
+                    )
                 }
+
+                _searchState.value = SearchState.Ready(sample, matches)
             } catch (e: kotlinx.coroutines.CancellationException) {
-                // 协程被取消，不更新错误状态
-                _dHashScanState.value = DHashScanState.Idle
-            } catch (e: Exception) {
-                _dHashScanState.value = DHashScanState.Error(e.message ?: "dHash 扫描失败")
-            }
-        }
-    }
-
-    fun searchSample(sample: ImageMetadata) {
-        viewModelScope.launch {
-            try {
-                if (allImages.isEmpty()) {
-                    allImages = scanner.scanAllImages(minSizeBytes = minSizeKb.value * 1024L)
-                }
-                val groups = finder.findMatches(
-                    sample,
-                    allImages,
-                    matchByFilename = matchByFilename.value,
-                    matchBySize = matchBySize.value
-                )
-                _searchState.value = SearchState.Ready(sample, groups)
+                _searchState.value = SearchState.Idle
             } catch (e: Exception) {
                 _searchState.value = SearchState.Error(e.message ?: "搜索失败")
             }
         }
     }
 
-    /**
-     * dHash 单图搜索：在所有图片中找出与样本相似的图片
-     * 结果追加到当前 SearchState.Ready 的 groups 中
-     *
-     * 优化：使用 computeFastKnownSize() + 批量计算缺失的 dHash
-     */
-    fun searchSampleByDHash(sample: ImageMetadata) {
-        viewModelScope.launch {
-            try {
-                if (allImages.isEmpty()) {
-                    allImages = scanner.scanAllImages(minSizeBytes = minSizeKb.value * 1024L)
-                }
-                val context = getApplication<Application>()
-
-                // 优先从缓存读取样本 dHash，否则用 computeFastKnownSize
-                val sampleHash: Long = dHashCache[sample.id]
-                    // 如果样本图片是通过系统相册选取的(ID 不同)，尝试用 URI 匹配缓存
-                    ?: allImages.find { it.uri == sample.uri }?.let { dHashCache[it.id] }
-                    // 有已知宽高时用快速版本
-                    ?: DHashCalculator.computeFastKnownSize(context, sample.uri, sample.width, sample.height)
-                    // 系统相册选取的图片可能宽高未知，用 computeFast 自己探测尺寸
-                    ?: DHashCalculator.computeFast(context, sample.uri)
-                    ?: run {
-                        _searchState.value = SearchState.Error("无法计算该图片的 dHash，可能格式不支持")
-                        return@launch
-                    }
-                // 样本 dHash 未缓存则补入
-                if (!dHashCache.containsKey(sample.id)) {
-                    dHashCache[sample.id] = sampleHash
-                }
-
-                // 批量补全缺失的 dHash（使用已知宽高）
-                val missingImages = allImages.filter { !dHashCache.containsKey(it.id) }
-                if (missingImages.isNotEmpty()) {
-                    val newHashes = DHashCalculator.computeBatch(
-                        context = context,
-                        images = missingImages
-                    )
-                    dHashCache.putAll(newHashes)
-                }
-                _dHashCacheSize.value = dHashCache.size
-                _dHashCacheBytes.value = dHashCache.size * 48L
-                if (_dHashCacheCreatedAt.value == 0L) {
-                    _dHashCacheCreatedAt.value = System.currentTimeMillis()
-                }
-
-                val dHashGroups = finder.findMatchesByDHash(sampleHash, sample, dHashCache, allImages)
-
-                // 与现有结果合并
-                val currentSearch = _searchState.value
-                val existingGroups = if (currentSearch is SearchState.Ready) currentSearch.groups else emptyList()
-                val existingIds = existingGroups.map { it.id }.toSet()
-                val merged = existingGroups + dHashGroups.filter { it.id !in existingIds }
-                _searchState.value = SearchState.Ready(sample, merged)
-            } catch (e: Exception) {
-                _searchState.value = SearchState.Error(e.message ?: "dHash 搜索失败")
-            }
-        }
-    }
-
-    fun scrollToTopResults() {
-        viewModelScope.launch {
-            _scrollToTopResults.emit(Unit)
-        }
-    }
-
     fun clearSearchSample() {
-        _searchState.value = SearchState.NoSample
+        searchJob?.cancel()
+        _searchState.value = SearchState.Idle
     }
+
+    /** 像素复核需要 PairMatch 形态;从 SearchMatch 还原一个最小可用版本。 */
+    private fun toPairMatch(sampleFp: Fingerprint, match: SearchMatch): com.shadowsleuth.app.data.engine.PairMatch =
+        com.shadowsleuth.app.data.engine.PairMatch(
+            aId = sampleFp.imageId,
+            bId = match.image.id,
+            grade = match.grade,
+            score = match.score,
+            transform = match.transform,
+            sameSizeBytes = match.sameSizeBytes,
+            sameName = match.sameName
+        )
+
+    // ── 删除 ────────────────────────────────────────────────────────────────
 
     fun deleteImage(image: ImageMetadata, onSuccess: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             // 二次授权检查：默认禁止删除，必须用户手动开启
             if (!deletePermissionEnabled.value) {
-                onError("删除权限未开启。请前往「关于」页面手动开启删除权限。")
+                onError("删除权限未开启。请前往「设置」手动开启删除权限。")
                 return@launch
             }
             try {
@@ -350,9 +434,6 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * 用户授权删除后重试之前失败的删除请求
-     */
     fun retryPendingDelete() {
         val image = pendingDeleteImage ?: return
         val callbacks = pendingDeleteCallbacks ?: return
@@ -367,29 +448,48 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun removeImageFromState(image: ImageMetadata) {
-        allImages = allImages.filter { it.id != image.id }
-        dHashCache.remove(image.id)
+        libraryImages = libraryImages.filter { it.id != image.id }
+        libraryFingerprints = libraryFingerprints.filter { it.imageId != image.id }
+        scanCache.remove(image.id)
+        _cacheSize.value = scanCache.size
 
         val currentScan = _scanState.value
         if (currentScan is ScanState.Complete) {
             val newImages = currentScan.images.filter { it.id != image.id }
             val newGroups = currentScan.groups
-                .map { group -> group.copy(images = group.images.filter { it.id != image.id }) }
+                .map { group ->
+                    group.copy(images = group.images.filter { it.image.id != image.id })
+                }
                 .filter { it.images.size >= 2 }
-            _scanState.value = ScanState.Complete(newImages, newGroups)
+                .map { group ->
+                    // 若推荐保留的图片被删,重新挑一张分辨率最高的
+                    if (group.images.none { it.isRecommended }) {
+                        val best = group.images.maxWith(
+                            compareBy({ it.image.width.toLong() * it.image.height },
+                                { it.image.sizeBytes })
+                        )
+                        group.copy(
+                            recommendedId = best.image.id,
+                            images = group.images.map {
+                                it.copy(isRecommended = it.image.id == best.image.id)
+                            },
+                            wastedBytes = group.images.filter { !it.isRecommended && it.image.id != best.image.id }
+                                .sumOf { it.image.sizeBytes }
+                        )
+                    } else {
+                        group.copy(
+                            wastedBytes = group.images.filter { !it.isRecommended }
+                                .sumOf { it.image.sizeBytes }
+                        )
+                    }
+                }
+            _scanState.value = ScanState.Complete(newImages, newGroups, currentScan.cachedHits)
         }
 
         val currentSearch = _searchState.value
         if (currentSearch is SearchState.Ready) {
-            val newSample = currentSearch.sample.takeIf { it.id != image.id }
-            val newGroups = currentSearch.groups
-                .map { group -> group.copy(images = group.images.filter { it.id != image.id }) }
-                .filter { it.images.size >= 2 }
-            _searchState.value = if (newSample != null) {
-                SearchState.Ready(newSample, newGroups)
-            } else {
-                SearchState.NoSample
-            }
+            val newMatches = currentSearch.matches.filter { it.image.id != image.id }
+            _searchState.value = SearchState.Ready(currentSearch.sample, newMatches)
         }
     }
 
@@ -401,12 +501,20 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         val searchState = _searchState.value
         if (searchState is SearchState.Ready) {
             if (searchState.sample.id == id) return searchState.sample
-            searchState.groups.flatMap { it.images }.find { it.id == id }?.let { return it }
+            searchState.matches.find { it.image.id == id }?.let { return it.image }
         }
-        return allImages.find { it.id == id }
+        val scanState = _scanState.value
+        if (scanState is ScanState.Complete) {
+            scanState.groups.flatMap { it.images }.find { it.image.id == id }
+                ?.let { return it.image }
+        }
+        return libraryImages.find { it.id == id }
     }
 
     companion object {
+        /** 像素复核的候选上限,控制搜索耗时。 */
+        const val MAX_PIXEL_VERIFY = 60
+
         fun getRequiredPermission(): String {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 android.Manifest.permission.READ_MEDIA_IMAGES
@@ -415,10 +523,6 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        /**
-         * Android 9 及以下删除文件需要 WRITE_EXTERNAL_STORAGE 权限。
-         * 在 Android 10+ 上该权限已无法直接删除共享目录图片，但仍请求它作为辅助。
-         */
         fun getWritePermission(): String {
             return android.Manifest.permission.WRITE_EXTERNAL_STORAGE
         }
@@ -438,21 +542,13 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         /**
-         * Android 10+ 上需要 MANAGE_EXTERNAL_STORAGE 才能避免每次删除都弹系统授权框。
+         * 启动时请求的权限:只有读。
+         * 扫描/哈希/搜索全程只读;写权限仅 Android ≤ 9 的删除功能需要,
+         * 由 deleteImage 的 SecurityException 分支提示用户去系统设置授予,
+         * 不在启动时批量请求(最小权限原则)。
          */
-        fun hasManageStoragePermission(): Boolean {
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                android.os.Environment.isExternalStorageManager()
-            } else {
-                false
-            }
-        }
-
         fun getAllRequiredPermissions(): Array<String> {
-            val permissions = mutableListOf(getRequiredPermission())
-            // 大胆请求 WRITE_EXTERNAL_STORAGE，即使 Android 10+ 仅作辅助
-            permissions.add(getWritePermission())
-            return permissions.toTypedArray()
+            return arrayOf(getRequiredPermission())
         }
     }
 }

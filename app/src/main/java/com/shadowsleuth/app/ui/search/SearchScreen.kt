@@ -4,14 +4,12 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,19 +18,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ImageSearch
-import androidx.compose.material.ripple.rememberRipple
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -46,46 +38,55 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.shadowsleuth.app.R
 import com.shadowsleuth.app.data.ImageScanner
+import com.shadowsleuth.app.data.engine.MatchTransform
 import com.shadowsleuth.app.data.model.ImageMetadata
+import com.shadowsleuth.app.data.model.SearchMatch
+import com.shadowsleuth.app.ui.components.AppleBadge
+import com.shadowsleuth.app.ui.components.AppleButton
+import com.shadowsleuth.app.ui.components.AppleEmptyState
+import com.shadowsleuth.app.ui.components.AppleLinearProgress
+import com.shadowsleuth.app.ui.components.AppleScrollScreen
 import com.shadowsleuth.app.ui.components.DeleteConfirmDialog
-import com.shadowsleuth.app.ui.components.DuplicateGroupCard
-import com.shadowsleuth.app.ui.components.ImageActionBottomSheet
+import com.shadowsleuth.app.ui.components.GradeBadge
+import com.shadowsleuth.app.ui.components.ImageActionSheet
 import com.shadowsleuth.app.ui.components.ImageDetailDialog
-import com.shadowsleuth.app.ui.components.SsEmptyState
-import com.shadowsleuth.app.ui.components.SsPrimaryButton
-import com.shadowsleuth.app.ui.components.SsSecondaryButton
-import com.shadowsleuth.app.ui.components.SsTopBar
 import com.shadowsleuth.app.ui.components.ThumbnailImage
+import com.shadowsleuth.app.ui.theme.IosText
+import com.shadowsleuth.app.ui.theme.LocalAppleColors
+import com.shadowsleuth.app.viewmodel.ScanState
 import com.shadowsleuth.app.viewmodel.ScanViewModel
 import com.shadowsleuth.app.viewmodel.SearchState
+import androidx.compose.material3.Scaffold
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
+/**
+ * 搜索页:选一张样本图,按内容在全库查找。
+ * 匹配完全基于感知指纹(文件名/大小只作为辅助标签显示),
+ * 因此同一张图即使被重命名、重新压缩也能被找到。
+ */
 @Composable
 fun SearchScreen(
     viewModel: ScanViewModel,
-    onBack: () -> Unit,
     onImageClick: (ImageMetadata) -> Unit
 ) {
     val state = viewModel.searchState.collectAsState().value
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val c = LocalAppleColors.current
 
     var selectedImage by remember { mutableStateOf<ImageMetadata?>(null) }
     var showActionSheet by remember { mutableStateOf(false) }
     var showDetailDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
-    var isDHashSearching by remember { mutableStateOf(false) }
 
     val pickImage = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -102,243 +103,151 @@ fun SearchScreen(
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            SsTopBar(
-                title = stringResource(R.string.search),
-                onBack = onBack
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Select image button
-            SsPrimaryButton(
-                text = stringResource(R.string.select_image),
-                onClick = {
-                    if (ScanViewModel.hasPermission(context)) {
-                        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    } else {
-                        viewModel.setSearchError("需要相册权限才能搜索图片，请授予权限后重试")
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                icon = Icons.Filled.AddPhotoAlternate
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            when (state) {
-                is SearchState.NoSample -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        SsEmptyState(
-                            icon = Icons.Filled.ImageSearch,
-                            title = "选择一张图片",
-                            subtitle = "搜索手机里与它重复或 dHash 相似的图片"
-                        )
-                    }
-                }
-                is SearchState.Ready -> {
-                    val sample = state.sample
-                    val groups = state.groups
-                    val hasDHashGroup = groups.any {
-                        it.matchType == com.shadowsleuth.app.data.model.DuplicateGroup.MatchType.DHASH
-                    }
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        // Sample image card with inline dHash button
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .padding(12.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                // Header row: label on left, dHash button on right
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "样本图片",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+        containerColor = c.bgGrouped
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            AppleScrollScreen(title = "搜索") {
+                when (state) {
+                    is SearchState.Idle -> {
+                        item(key = "idle") {
+                            AppleEmptyState(
+                                icon = Icons.Filled.ImageSearch,
+                                title = "以图搜图",
+                                subtitle = "选择一张照片作为样本,在相册中找出与它相同或相似的照片。\n按内容匹配,不依赖文件名。",
+                                action = {
+                                    AppleButton(
+                                        text = "选择样本图片",
+                                        onClick = {
+                                            pickImage.launch(
+                                                PickVisualMediaRequest(
+                                                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                                                )
+                                            )
+                                        },
+                                        icon = Icons.Filled.AddPhotoAlternate,
+                                        fullWidth = true
                                     )
-                                    // Compact dHash button
-                                    if (!hasDHashGroup) {
-                                        if (isDHashSearching) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(14.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = "搜索中…",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        } else {
-                                            val interactionSource = remember { MutableInteractionSource() }
-                                            Row(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
-                                                    .clickable(
-                                                        interactionSource = interactionSource,
-                                                        indication = rememberRipple()
-                                                    ) {
-                                                        isDHashSearching = true
-                                                        viewModel.searchSampleByDHash(sample)
-                                                    }
-                                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.AutoAwesome,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(13.dp),
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = "dHash",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        // dHash done — show checkmark badge
-                                        if (isDHashSearching) {
-                                            isDHashSearching = false
-                                        }
-                                        Text(
-                                            text = "✓ dHash",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
                                 }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                ThumbnailImage(image = sample, size = 88)
-                                Spacer(modifier = Modifier.height(4.dp))
+                            )
+                        }
+                    }
+
+                    is SearchState.Computing -> {
+                        item(key = "computing") {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(c.bgCell)
+                                    .padding(20.dp)
+                            ) {
                                 Text(
-                                    text = sample.displayName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    textAlign = TextAlign.Center
+                                    text = state.message,
+                                    style = IosText.headline,
+                                    color = c.label
+                                )
+                                if (state.total > 0) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = "${state.progress}/${state.total}",
+                                        style = IosText.footnote,
+                                        color = c.label2
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    AppleLinearProgress(
+                                        progress = state.progress.toFloat() / state.total
+                                    )
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                AppleButton(
+                                    text = "取消",
+                                    onClick = { viewModel.clearSearchSample() },
+                                    style = com.shadowsleuth.app.ui.components.AppleButtonStyle.PLAIN,
+                                    fullWidth = true
                                 )
                             }
                         }
+                    }
 
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        if (groups.isEmpty()) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "未找到与该图片重复或相似的图片",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
+                    is SearchState.Ready -> {
+                        item(key = "sample") {
+                            SampleCard(
+                                sample = state.sample,
+                                onReplace = {
+                                    pickImage.launch(
+                                        PickVisualMediaRequest(
+                                            ActivityResultContracts.PickVisualMedia.ImageOnly
+                                        )
+                                    )
+                                },
+                                onClear = { viewModel.clearSearchSample() }
+                            )
+                        }
+                        if (state.matches.isEmpty()) {
+                            item(key = "noResults") {
+                                AppleEmptyState(
+                                    icon = Icons.Filled.ImageSearch,
+                                    title = "没有找到相似照片",
+                                    subtitle = "相册中没有与这张样本相同或相似的照片。可以换一张试试。"
                                 )
                             }
                         } else {
-                            Text(
-                                text = stringResource(R.string.search_matches),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            // Reset loading state once dHash results return
-                            if (hasDHashGroup) {
-                                isDHashSearching = false
-                            }
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(bottom = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                itemsIndexed(groups) { index, group ->
-                                    DuplicateGroupCard(
-                                        group = group,
-                                        index = index + 1,
-                                        total = groups.size,
-                                        onImageClick = onImageClick,
-                                        onImageLongClick = { image ->
-                                            selectedImage = image
-                                            showActionSheet = true
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                is SearchState.Error -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(MaterialTheme.colorScheme.errorContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            item(key = "resultHeader") {
                                 Text(
-                                    text = "!",
-                                    fontSize = 28.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.error
+                                    text = "找到 ${state.matches.size} 张",
+                                    style = IosText.headline,
+                                    color = c.label,
+                                    modifier = Modifier.padding(
+                                        start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp
+                                    )
                                 )
                             }
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                text = "搜索失败",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.error
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = state.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 24.dp)
+                            items(
+                                state.matches,
+                                key = { it.image.id }
+                            ) { match ->
+                                SearchMatchRow(
+                                    match = match,
+                                    onClick = { onImageClick(match.image) },
+                                    onLongClick = {
+                                        selectedImage = match.image
+                                        showActionSheet = true
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    is SearchState.Error -> {
+                        item(key = "error") {
+                            AppleEmptyState(
+                                icon = Icons.Filled.Close,
+                                title = "搜索失败",
+                                subtitle = state.message,
+                                action = {
+                                    AppleButton(
+                                        text = "重新选择",
+                                        onClick = {
+                                            pickImage.launch(
+                                                PickVisualMediaRequest(
+                                                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                                                )
+                                            )
+                                        },
+                                        fullWidth = true
+                                    )
+                                }
                             )
                         }
                     }
                 }
-                else -> {}
             }
         }
     }
 
     if (showActionSheet && selectedImage != null) {
-        ImageActionBottomSheet(
+        ImageActionSheet(
             image = selectedImage!!,
             onViewDetails = {
                 showActionSheet = false
@@ -351,14 +260,9 @@ fun SearchScreen(
             onDismiss = { showActionSheet = false }
         )
     }
-
     if (showDetailDialog && selectedImage != null) {
-        ImageDetailDialog(
-            image = selectedImage!!,
-            onDismiss = { showDetailDialog = false }
-        )
+        ImageDetailDialog(image = selectedImage!!, onDismiss = { showDetailDialog = false })
     }
-
     if (showDeleteDialog && selectedImage != null) {
         DeleteConfirmDialog(
             image = selectedImage!!,
@@ -378,5 +282,130 @@ fun SearchScreen(
             },
             onDismiss = { showDeleteDialog = false }
         )
+    }
+}
+
+@Composable
+private fun SampleCard(
+    sample: ImageMetadata,
+    onReplace: () -> Unit,
+    onClear: () -> Unit
+) {
+    val c = LocalAppleColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(c.bgCell)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ThumbnailImage(
+            image = sample,
+            modifier = Modifier.size(64.dp),
+            cornerRadius = 12.dp
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = "样本",
+                style = IosText.caption1,
+                color = c.label2
+            )
+            Text(
+                text = sample.displayName,
+                style = IosText.subhead.copy(fontWeight = FontWeight.SemiBold),
+                color = c.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = "更换",
+                style = IosText.footnote.copy(fontWeight = FontWeight.Medium),
+                color = c.accentText,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onReplace)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+            Text(
+                text = "清除",
+                style = IosText.footnote,
+                color = c.label2,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onClear)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SearchMatchRow(
+    match: SearchMatch,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val c = LocalAppleColors.current
+    val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.bgCell)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ThumbnailImage(
+            image = match.image,
+            modifier = Modifier.size(64.dp),
+            cornerRadius = 12.dp
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GradeBadge(match.grade)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "${match.score}%",
+                    style = IosText.footnote.copy(fontWeight = FontWeight.SemiBold),
+                    color = c.gradeColor(match.grade)
+                )
+                if (match.transform != MatchTransform.NONE) {
+                    Spacer(Modifier.width(6.dp))
+                    AppleBadge(text = match.transform.label, color = c.gray)
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = match.image.displayName,
+                style = IosText.footnote,
+                color = c.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = buildString {
+                    append(match.image.formattedSize)
+                    if (match.image.dateAdded > 0) {
+                        append(" · ")
+                        append(dateFmt.format(Date(match.image.dateAdded)))
+                    }
+                    if (match.sameSizeBytes) append(" · 字节相同")
+                    if (match.sameName) append(" · 同名")
+                },
+                style = IosText.caption1,
+                color = c.label2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

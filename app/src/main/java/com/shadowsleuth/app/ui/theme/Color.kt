@@ -1,107 +1,158 @@
 package com.shadowsleuth.app.ui.theme
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// ShadowSleuth — Flat Design Color System v1.2
-// Philosophy: solid fills, no gradients, high contrast, intentional hierarchy.
+/**
+ * Apple HIG 语义色板(v2,替代 v1 的"电青/紫罗兰/琥珀"三色 flat 体系)。
+ *
+ * 取值依据 apple-design-skill 的 token 体系(references/tokens.md、assets/apple-style.css):
+ * - 单一强调色 systemBlue,及其满足 4.5:1 对比度的填充/文本变体;
+ * - label/label2/label3/separator 分层文本色;
+ * - grouped/cell 分层背景;fill/fill2 控件填充;
+ * - 语义色 red/green/orange(系统值,仅 Apple 官方文档为图像来源,此处按 skill 建议值)。
+ *
+ * 原则(color.md › System colors):一个颜色只表达一个含义;
+ * 明暗两套同语义切换;不把内容色用于导航,不把强调色大面积铺在内容层。
+ */
 
-// ── Brand colors ──────────────────────────────────────────────────────────────
-// Primary: Electric Cyan — forensic, precise, trustworthy
-val CyanPrimary   = Color(0xFF00BFFF)   // Deep Sky Blue — punchy flat primary
-val CyanLight     = Color(0xFF67D8F7)   // Light variant for chips / containers
-val CyanDark      = Color(0xFF0090C8)   // Pressed / active state
-val CyanOnPrimary = Color(0xFF001E2E)   // Text / icons on cyan buttons
+data class AppleColors(
+    // 强调
+    val accent: Color,          // systemBlue,聚焦环/图标点缀
+    val accentFill: Color,      // prominent 按钮底色,白字 ≥ 4.5:1
+    val accentText: Color,      // 蓝色文本,在 tinted/cell 底上 ≥ 4.5:1
+    // 文本
+    val label: Color,
+    val label2: Color,          // 次要文本 ≥ 4.5:1
+    val label3: Color,          // 三级(chevron、占位图形)
+    // 背景
+    val bgGrouped: Color,       // systemGroupedBackground 页面底
+    val bgCell: Color,          // secondarySystemGroupedBackground 单元格底
+    val bgCell2: Color,         // 更高一层单元格底
+    // 填充与分隔
+    val fill: Color,            // tinted 控件填充(较深)
+    val fill2: Color,           // tinted 控件填充(较浅)
+    val separator: Color,
+    val switchOff: Color,
+    val segmentTrack: Color,
+    val segmentSelected: Color,
+    // 语义色
+    val red: Color,
+    val green: Color,
+    val orange: Color,
+    val gray: Color
+) {
+    // 匹配等级配色:EXACT=绿 NEAR=蓝 SIMILAR=橙(color.md: 一个颜色一个含义)
+    val gradeExact: Color get() = green
+    val gradeNear: Color get() = accentText
+    val gradeSimilar: Color get() = orange
 
-// Secondary: Soft Violet — analytical, sophisticated
-val VioletPrimary = Color(0xFF7C5CFC)
-val VioletLight   = Color(0xFFBBA8FF)
-val VioletDark    = Color(0xFF5637D4)
-val VioletOn      = Color(0xFF1A0A55)
+    fun gradeColor(grade: com.shadowsleuth.app.data.engine.MatchGrade): Color = when (grade) {
+        com.shadowsleuth.app.data.engine.MatchGrade.EXACT -> gradeExact
+        com.shadowsleuth.app.data.engine.MatchGrade.NEAR -> gradeNear
+        com.shadowsleuth.app.data.engine.MatchGrade.SIMILAR -> gradeSimilar
+    }
+}
 
-// Tertiary / Warning: Amber
-val AmberPrimary  = Color(0xFFFFA726)
-val AmberLight    = Color(0xFFFFD180)
-val AmberDark     = Color(0xFFE65100)
-val AmberOn       = Color(0xFF2D1500)
+val LocalAppleColors = staticCompositionLocalOf { LightAppleColors }
 
-// Error / Danger: Vivid Red
-val ErrorPrimary  = Color(0xFFFF4646)
-val ErrorLight    = Color(0xFFFFCDD2)
-val ErrorDark     = Color(0xFFB71C1C)
-val ErrorOn       = Color(0xFF410002)
+val LightAppleColors = AppleColors(
+    accent = Color(0xFF007AFF),
+    accentFill = Color(0xFF0071EC),
+    accentText = Color(0xFF0062CE),
+    label = Color(0xFF000000),
+    label2 = Color(0xBA3C3C43),   // rgba(60,60,67,0.73)
+    label3 = Color(0x4D3C3C43),   // rgba(60,60,67,0.30)
+    bgGrouped = Color(0xFFF2F2F7),
+    bgCell = Color(0xFFFFFFFF),
+    bgCell2 = Color(0xFFFFFFFF),
+    fill = Color(0x33787880),      // rgba(120,120,128,0.20)
+    fill2 = Color(0x1F787880),     // rgba(120,120,128,0.12)
+    separator = Color(0x4A3C3C43), // rgba(60,60,67,0.29)
+    switchOff = Color(0xFFE9E9EB),
+    segmentTrack = Color(0x1E767680),
+    segmentSelected = Color(0xFFFFFFFF),
+    red = Color(0xFFFF3B30),
+    green = Color(0xFF34C759),
+    orange = Color(0xFFFF9500),
+    gray = Color(0xFF8E8E93)
+)
 
-// ── Dark Theme surfaces ───────────────────────────────────────────────────────
-val DarkBg        = Color(0xFF0C1017)   // Near-black, pure flat
-val DarkSurface   = Color(0xFF141A24)   // Card / sheet surface
-val DarkSurface2  = Color(0xFF1C2535)   // Slightly elevated surface
-val DarkSurface3  = Color(0xFF253043)   // Input / chip fill
-val DarkOutline   = Color(0xFF2E3D54)   // Subtle border
-val DarkDivider   = Color(0xFF1E2C3F)   // HorizontalDivider
+val DarkAppleColors = AppleColors(
+    accent = Color(0xFF0A84FF),
+    accentFill = Color(0xFF0974DF),
+    accentText = Color(0xFF3F9EFF),
+    label = Color(0xFFFFFFFF),
+    label2 = Color(0x99EBEBF5),   // rgba(235,235,245,0.60)
+    label3 = Color(0x4DEBEBF5),   // rgba(235,235,245,0.30)
+    bgGrouped = Color(0xFF000000),
+    bgCell = Color(0xFF1C1C1E),
+    bgCell2 = Color(0xFF2C2C2E),
+    fill = Color(0x5C787880),      // rgba(120,120,128,0.36)
+    fill2 = Color(0x3D787880),     // rgba(120,120,128,0.24)
+    separator = Color(0x99545458), // rgba(84,84,88,0.60)
+    switchOff = Color(0xFF39393D),
+    segmentTrack = Color(0x3D767680),
+    segmentSelected = Color(0xFF636366),
+    red = Color(0xFFFF453A),
+    green = Color(0xFF30D158),
+    orange = Color(0xFFFF9F0A),
+    gray = Color(0xFF8E8E93)
+)
 
-val DarkOnBg      = Color(0xFFF0F4FA)   // Primary text on dark bg
-val DarkOnMuted   = Color(0xFF8FA3BF)   // Secondary / muted text
-val DarkOnSubtle  = Color(0xFF546880)   // Placeholder / disabled
+// ── Material 3 色板映射 ────────────────────────────────────────────────────────
+// 让仍走 MaterialTheme 的组件(Slider、进度等)拾取同一语义。
 
-// ── Light Theme surfaces ──────────────────────────────────────────────────────
-val LightBg       = Color(0xFFF5F8FC)   // Page background — cool white
-val LightSurface  = Color(0xFFFFFFFF)   // Card surface
-val LightSurface2 = Color(0xFFEDF2F8)   // Slightly off-white container
-val LightSurface3 = Color(0xFFE1EAF5)   // Chip fill / input bg
-val LightOutline  = Color(0xFFCDD8E8)   // Border
-val LightDivider  = Color(0xFFE5ECF6)   // HorizontalDivider
+fun lightM3Scheme() = androidx.compose.material3.lightColorScheme(
+    primary = LightAppleColors.accentFill,
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = LightAppleColors.fill2,
+    onPrimaryContainer = LightAppleColors.accentText,
+    secondary = LightAppleColors.accent,
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = LightAppleColors.fill,
+    onSecondaryContainer = LightAppleColors.accentText,
+    tertiary = LightAppleColors.orange,
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = LightAppleColors.fill2,
+    onTertiaryContainer = Color(0xFF5A3A00),
+    error = LightAppleColors.red,
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0x26FF3B30),
+    onErrorContainer = Color(0xFFB3261E),
+    background = LightAppleColors.bgGrouped,
+    onBackground = LightAppleColors.label,
+    surface = LightAppleColors.bgCell,
+    onSurface = LightAppleColors.label,
+    surfaceVariant = LightAppleColors.bgCell2,
+    onSurfaceVariant = LightAppleColors.label2,
+    outline = LightAppleColors.separator,
+    outlineVariant = LightAppleColors.separator
+)
 
-val LightOnBg     = Color(0xFF0D1B2E)   // Primary text
-val LightOnMuted  = Color(0xFF4E6580)   // Secondary text
-val LightOnSubtle = Color(0xFF8FA3B8)   // Placeholder / disabled
-
-// ── M3 Light tokens ───────────────────────────────────────────────────────────
-val md_theme_light_primary            = CyanDark
-val md_theme_light_onPrimary          = Color(0xFFFFFFFF)
-val md_theme_light_primaryContainer   = CyanLight
-val md_theme_light_onPrimaryContainer = CyanOnPrimary
-val md_theme_light_secondary          = VioletPrimary
-val md_theme_light_onSecondary        = Color(0xFFFFFFFF)
-val md_theme_light_secondaryContainer = VioletLight
-val md_theme_light_onSecondaryContainer = VioletOn
-val md_theme_light_tertiary           = AmberPrimary
-val md_theme_light_onTertiary         = AmberOn
-val md_theme_light_tertiaryContainer  = AmberLight
-val md_theme_light_onTertiaryContainer = AmberOn
-val md_theme_light_error              = ErrorDark
-val md_theme_light_onError            = Color(0xFFFFFFFF)
-val md_theme_light_errorContainer     = ErrorLight
-val md_theme_light_onErrorContainer   = ErrorOn
-val md_theme_light_background         = LightBg
-val md_theme_light_onBackground       = LightOnBg
-val md_theme_light_surface            = LightSurface
-val md_theme_light_onSurface          = LightOnBg
-val md_theme_light_surfaceVariant     = LightSurface2
-val md_theme_light_onSurfaceVariant   = LightOnMuted
-val md_theme_light_outline            = LightOutline
-val md_theme_light_outlineVariant     = LightDivider
-
-// ── M3 Dark tokens ────────────────────────────────────────────────────────────
-val md_theme_dark_primary             = CyanPrimary
-val md_theme_dark_onPrimary           = CyanOnPrimary
-val md_theme_dark_primaryContainer    = CyanDark
-val md_theme_dark_onPrimaryContainer  = CyanLight
-val md_theme_dark_secondary           = VioletLight
-val md_theme_dark_onSecondary         = VioletOn
-val md_theme_dark_secondaryContainer  = VioletDark
-val md_theme_dark_onSecondaryContainer = VioletLight
-val md_theme_dark_tertiary            = AmberPrimary
-val md_theme_dark_onTertiary          = AmberOn
-val md_theme_dark_tertiaryContainer   = AmberDark
-val md_theme_dark_onTertiaryContainer = AmberLight
-val md_theme_dark_error               = ErrorPrimary
-val md_theme_dark_onError             = ErrorOn
-val md_theme_dark_errorContainer      = ErrorDark
-val md_theme_dark_onErrorContainer    = ErrorLight
-val md_theme_dark_background          = DarkBg
-val md_theme_dark_onBackground        = DarkOnBg
-val md_theme_dark_surface             = DarkSurface
-val md_theme_dark_onSurface           = DarkOnBg
-val md_theme_dark_surfaceVariant      = DarkSurface2
-val md_theme_dark_onSurfaceVariant    = DarkOnMuted
-val md_theme_dark_outline             = DarkOutline
-val md_theme_dark_outlineVariant      = DarkDivider
+fun darkM3Scheme() = androidx.compose.material3.darkColorScheme(
+    primary = DarkAppleColors.accentFill,
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = DarkAppleColors.fill2,
+    onPrimaryContainer = DarkAppleColors.accentText,
+    secondary = DarkAppleColors.accent,
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = DarkAppleColors.fill,
+    onSecondaryContainer = DarkAppleColors.accentText,
+    tertiary = DarkAppleColors.orange,
+    onTertiary = Color(0xFF000000),
+    tertiaryContainer = DarkAppleColors.fill2,
+    onTertiaryContainer = Color(0xFFFFD9A0),
+    error = DarkAppleColors.red,
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0x26FF453A),
+    onErrorContainer = Color(0xFFFFB4AB),
+    background = DarkAppleColors.bgGrouped,
+    onBackground = DarkAppleColors.label,
+    surface = DarkAppleColors.bgCell,
+    onSurface = DarkAppleColors.label,
+    surfaceVariant = DarkAppleColors.bgCell2,
+    onSurfaceVariant = DarkAppleColors.label2,
+    outline = DarkAppleColors.separator,
+    outlineVariant = DarkAppleColors.separator
+)

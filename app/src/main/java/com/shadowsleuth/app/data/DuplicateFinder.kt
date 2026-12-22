@@ -1,319 +1,211 @@
 package com.shadowsleuth.app.data
 
+import com.shadowsleuth.app.data.engine.ClusterBuilder
+import com.shadowsleuth.app.data.engine.EngineImage
+import com.shadowsleuth.app.data.engine.Fingerprint
+import com.shadowsleuth.app.data.engine.LshIndex
+import com.shadowsleuth.app.data.engine.Matcher
+import com.shadowsleuth.app.data.engine.PairMatch
+import com.shadowsleuth.app.data.engine.PerceptualHasher
 import com.shadowsleuth.app.data.model.DuplicateGroup
-import com.shadowsleuth.app.data.model.DuplicateGroup.MatchType
 import com.shadowsleuth.app.data.model.ImageMetadata
+import com.shadowsleuth.app.data.model.SearchMatch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
-import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 重复图片查找器
+ * 重复图片查找编排器:LSH 候选召回 → 多特征交叉验证 → 连通分量聚类。
  *
- * 匹配规则：
- * - 文件名相同（忽略大小写）
- * - 文件字节大小相同
- * - dHash 差分哈希相似（汉明距离 ≤ DHashCalculator.SIMILARITY_THRESHOLD）
- *
- * 排除规则：
- * - 组内所有图片的保存时间（MediaStore DATE_ADDED，精确到秒）完全一致时，
- *   不视为重复组，避免误报。
- * - 宽或高为 0 的无效图片已在扫描阶段过滤，不再进入匹配。
- *
- * 性能优化（v1.3.3）：
- * - findDuplicatesByDHashBatched 使用 8×8-bit 分桶索引 + 流式比较，
- *   不再缓存候选对，内存占用从 ~1GB 降至 ~10MB，解决 15000 张图 OOM 崩溃。
- *   保留分桶索引（两张汉明距离 ≤ 7 的图必共享至少一个桶），砍掉滑动窗口。
+ * 与 v1 的关键差异:
+ * - 文件名/字节大小不再作为独立判定条件(噪声大),只作为结果辅助标签;
+ * - dHash + pHash 双索引召回,漏报上界从"距离 > 7 即可能漏"收紧到"距离 ≤ 15 保证不漏";
+ * - 三特征分级(EXACT/NEAR/SIMILAR)+ 0-100 相似度分数;
+ * - 并查集聚类替代顺序依赖的贪心聚合。
  */
 class DuplicateFinder {
 
     /**
-     * 按文件名和文件大小查找重复图片
-     * @param images 图片列表
-     * @param matchByFilename 是否按文件名匹配
-     * @param matchBySize 是否按文件大小匹配
-     */
-    fun findDuplicates(
-        images: List<ImageMetadata>,
-        matchByFilename: Boolean = true,
-        matchBySize: Boolean = true
-    ): List<DuplicateGroup> {
-        val groups = mutableListOf<DuplicateGroup>()
-
-        if (matchByFilename) {
-            val byName = images.groupBy { it.displayName.lowercase() }
-            byName.values
-                .filter { it.size >= 2 }
-                .filter { !allSameSaveTime(it) }
-                .forEach { groupImages ->
-                    groups.add(
-                        DuplicateGroup(
-                            id = UUID.randomUUID().toString(),
-                            matchType = MatchType.FILENAME,
-                            images = groupImages.sortedByDescending { it.dateAdded }
-                        )
-                    )
-                }
-        }
-
-        if (matchBySize) {
-            val bySize = images.groupBy { it.sizeBytes }
-            bySize.values
-                .filter { it.size >= 2 }
-                .filter { !allSameSaveTime(it) }
-                .forEach { groupImages ->
-                    groups.add(
-                        DuplicateGroup(
-                            id = UUID.randomUUID().toString(),
-                            matchType = MatchType.SIZE,
-                            images = groupImages.sortedByDescending { it.dateAdded }
-                        )
-                    )
-                }
-        }
-
-        return groups.sortedByDescending { it.images.size }
-    }
-
-    /**
-     * 单图搜索：找出与样本图片同名或同大小的图片
-     */
-    fun findMatches(
-        sample: ImageMetadata,
-        images: List<ImageMetadata>,
-        matchByFilename: Boolean = true,
-        matchBySize: Boolean = true
-    ): List<DuplicateGroup> {
-        val groups = mutableListOf<DuplicateGroup>()
-        val others = images.filter { it.id != sample.id }
-
-        if (matchByFilename) {
-            val matches = others.filter { it.displayName.equals(sample.displayName, ignoreCase = true) }
-            val groupImages = (listOf(sample) + matches)
-            if (matches.isNotEmpty() && !allSameSaveTime(groupImages)) {
-                groups.add(
-                    DuplicateGroup(
-                        id = UUID.randomUUID().toString(),
-                        matchType = MatchType.FILENAME,
-                        images = groupImages.sortedByDescending { it.dateAdded }
-                    )
-                )
-            }
-        }
-
-        if (matchBySize) {
-            val matches = others.filter { it.sizeBytes == sample.sizeBytes }
-            val groupImages = (listOf(sample) + matches)
-            if (matches.isNotEmpty() && !allSameSaveTime(groupImages)) {
-                groups.add(
-                    DuplicateGroup(
-                        id = UUID.randomUUID().toString(),
-                        matchType = MatchType.SIZE,
-                        images = groupImages.sortedByDescending { it.dateAdded }
-                    )
-                )
-            }
-        }
-
-        return groups
-    }
-
-    /**
-     * 全量 dHash 扫描（原始 O(n²) 实现，保留兼容性）
-     * 对于少量图片（< 1000 张）仍可用，大量图片请用 findDuplicatesByDHashBatched。
-     */
-    fun findDuplicatesByDHash(
-        hashMap: Map<Long, Long>,
-        images: List<ImageMetadata>
-    ): List<DuplicateGroup> {
-        val groups = mutableListOf<DuplicateGroup>()
-        val imageList = images.filter { hashMap.containsKey(it.id) }
-        val used = mutableSetOf<Long>()
-
-        for (i in imageList.indices) {
-            val imgA = imageList[i]
-            if (imgA.id in used) continue
-            val hashA = hashMap[imgA.id] ?: continue
-
-            val similar = mutableListOf(imgA)
-            for (j in (i + 1) until imageList.size) {
-                val imgB = imageList[j]
-                if (imgB.id in used) continue
-                val hashB = hashMap[imgB.id] ?: continue
-                if (DHashCalculator.isSimilar(hashA, hashB)) {
-                    similar.add(imgB)
-                }
-            }
-
-            if (similar.size >= 2) {
-                val validImages = similar.filter { it.width > 0 && it.height > 0 }
-                if (validImages.size >= 2 && !allSameTimeAndSize(validImages)) {
-                    validImages.forEach { used.add(it.id) }
-                    groups.add(
-                        DuplicateGroup(
-                            id = UUID.randomUUID().toString(),
-                            matchType = MatchType.DHASH,
-                            images = validImages.sortedByDescending { it.dateAdded },
-                            dHashValue = hashA
-                        )
-                    )
-                }
-            }
-        }
-
-        return groups.sortedByDescending { it.images.size }
-    }
-
-    /**
-     * 全量 dHash 扫描（优化版）：基于分桶索引 + 流式比较的高性能实现。
+     * 全库查重。
      *
-     * 策略：
-     * 1. **8×8-bit 分桶索引**：
-     *    - 将每个 64-bit hash 拆成 8 个 8-bit 块
-     *    - 每张图被 8 个桶索引，每个桶最多 256 个条目
-     *    - 两张相似图片（汉明距离 ≤ 7）必然共享至少一个桶
-     *    - 候选次数从 O(n²/2) ≈ 1.12 亿降至 O(n × avgBucketSize × 8) ≈ 50-100 万次
-     * 2. **流式比较（v1.3.3 改进）**：
-     *    - 不再预收集所有候选对到内存（旧版 ~1GB → OOM）
-     *    - 遍历每张图时，临时从 8 个桶捞候选 → 去重 → 算汉明距离 → 建组 → 丢弃
-     *    - 内存占用从 ~1GB 降至 ~10MB（仅桶索引）
-     * 3. **在 Dispatchers.Default 上运行**，不阻塞主线程
-     * 4. **定期 yield()**，支持取消传播
-     *
-     * @param hashMap   图片 id → dHash 映射
-     * @param images    对应图片元数据列表
-     * @param onPhase   (phase: String, progress: Int, total: Int) 进度回调
-     * @return 相似图片分组列表
+     * @param fingerprints 每张图片的指纹(与 images 按 id 对应)
+     * @param images       图片元数据
+     * @param sensitivity  匹配灵敏度
      */
-    suspend fun findDuplicatesByDHashBatched(
-        hashMap: Map<Long, Long>,
+    suspend fun findDuplicateGroups(
+        fingerprints: List<Fingerprint>,
         images: List<ImageMetadata>,
-        onPhase: (phase: String, progress: Int, total: Int) -> Unit = { _, _, _ -> }
+        sensitivity: Matcher.Sensitivity,
+        onProgress: (checked: Int, total: Int) -> Unit = { _, _ -> }
     ): List<DuplicateGroup> = withContext(Dispatchers.Default) {
-        val imageList = images.filter { hashMap.containsKey(it.id) }
-        val imageById = imageList.associateBy { it.id }
-        val total = imageList.size
-        val used = mutableSetOf<Long>()
-        val groups = mutableListOf<DuplicateGroup>()
+        val engineImages = images.map { it.toEngineImage() }
+        val imagesById = engineImages.associateBy { it.id }
 
-        // ── Phase 1: 构建 8×8-bit 索引 ──
-        withContext(Dispatchers.Main) { onPhase("index", 0, total) }
+        val matches = collectMatches(fingerprints, imagesById, sensitivity, onProgress)
+        val engineGroups = ClusterBuilder.cluster(matches, engineImages)
 
-        // bucketsByChunk[chunkIndex][byteValue] = list of image ids
-        val bucketsByChunk = Array(8) { Array(256) { mutableListOf<Long>() } }
-        hashMap.forEach { (id, hash) ->
-            for (chunk in 0 until 8) {
-                val key = ((hash shr (chunk * 8)) and 0xFF).toInt()
-                bucketsByChunk[chunk][key].add(id)
-            }
-        }
-
-        // ── Phase 2: 流式比较 ──
-        // 不预存候选对，每张图临时从桶里捞候选 → 去重 → 比较 → 丢弃
-        withContext(Dispatchers.Main) { onPhase("compare", 0, total) }
-
-        for (i in imageList.indices) {
-            yield() // 支持取消
-            val imgA = imageList[i]
-            if (imgA.id in used) continue
-            val hashA = hashMap[imgA.id] ?: continue
-
-            // 从 8 个桶收集候选 id，用局部 HashSet 去重
-            val checked = hashSetOf<Long>()
-            val similar = mutableListOf(imgA)
-
-            for (chunk in 0 until 8) {
-                val key = ((hashA shr (chunk * 8)) and 0xFF).toInt()
-                val bucket = bucketsByChunk[chunk][key]
-                for (candidateId in bucket) {
-                    if (candidateId == imgA.id) continue
-                    if (candidateId in used) continue
-                    if (!checked.add(candidateId)) continue // 已查过
-
-                    val hashB = hashMap[candidateId] ?: continue
-                    if (DHashCalculator.isSimilar(hashA, hashB)) {
-                        imageById[candidateId]?.let { similar.add(it) }
-                    }
-                }
-            }
-
-            if (similar.size >= 2) {
-                val validImages = similar.filter { it.width > 0 && it.height > 0 }
-                if (validImages.size >= 2 && !allSameTimeAndSize(validImages)) {
-                    validImages.forEach { used.add(it.id) }
-                    groups.add(
-                        DuplicateGroup(
-                            id = UUID.randomUUID().toString(),
-                            matchType = MatchType.DHASH,
-                            images = validImages.sortedByDescending { it.dateAdded },
-                            dHashValue = hashA
-                        )
-                    )
-                }
-            }
-
-            if (i % 500 == 0) {
-                withContext(Dispatchers.Main) { onPhase("compare", i, total) }
-            }
-        }
-
-        withContext(Dispatchers.Main) { onPhase("done", total, total) }
-        groups.sortedByDescending { it.images.size }
+        val metaById = images.associateBy { it.id }
+        engineGroups.mapNotNull { DuplicateGroup.fromEngine(it, metaById) }
     }
 
     /**
-     * 单图 dHash 搜索：找出与样本图片 dHash 相似的图片。
+     * 单图搜索:返回与样本指纹匹配的全部结果(已按分数降序)。
      *
-     * @param sampleHash 样本图片的 dHash 值
-     * @param sample     样本图片元数据
-     * @param hashMap    图片 id → dHash 映射
-     * @param images     全量图片元数据列表
-     * @return 相似图片分组（最多 1 组）
+     * 内容匹配优先 —— 文件名不同、大小不同都不影响识别,
+     * 修复 v1 "默认只按文件名/大小匹配导致同一张图找不到"的问题。
      */
-    fun findMatchesByDHash(
-        sampleHash: Long,
-        sample: ImageMetadata,
-        hashMap: Map<Long, Long>,
-        images: List<ImageMetadata>
-    ): List<DuplicateGroup> {
-        val others = images.filter { it.id != sample.id }
-        val matches = others.filter { img ->
-            val hash = hashMap[img.id] ?: return@filter false
-            DHashCalculator.isSimilar(sampleHash, hash)
+    suspend fun findMatchesForSample(
+        sample: Fingerprint,
+        sampleImage: ImageMetadata?,
+        fingerprints: List<Fingerprint>,
+        images: List<ImageMetadata>,
+        sensitivity: Matcher.Sensitivity
+    ): List<SearchMatch> = withContext(Dispatchers.Default) {
+        val sampleEngine = sampleImage?.toEngineImage()
+        val imagesById = buildMap {
+            images.forEach { put(it.id, it.toEngineImage()) }
+            if (sampleEngine != null) put(sampleEngine.id, sampleEngine)
         }
-        val allCandidates = listOf(sample) + matches
-        val validCandidates = allCandidates.filter { it.width > 0 && it.height > 0 }
-        val validMatches = validCandidates.filter { it.id != sample.id }
-        if (validMatches.isEmpty() || allSameTimeAndSize(validCandidates)) return emptyList()
-        return listOf(
-            DuplicateGroup(
-                id = UUID.randomUUID().toString(),
-                matchType = MatchType.DHASH,
-                images = validCandidates.filter { it.width > 0 && it.height > 0 }.sortedByDescending { it.dateAdded },
-                dHashValue = sampleHash
+
+        val results = mutableListOf<SearchMatch>()
+        val metaById = images.associateBy { it.id }
+        for (fp in fingerprints) {
+            yield()
+            // 样本如果也在库里(id ≥ 0),跳过它自身
+            if (sample.imageId >= 0 && fp.imageId == sample.imageId) continue
+            val m = Matcher.evaluate(sample, fp, imagesById, sensitivity) ?: continue
+            val meta = metaById[fp.imageId] ?: continue
+            val sameSize = sampleImage != null && sampleImage.sizeBytes == meta.sizeBytes
+            val sameName = sampleImage != null &&
+                sampleImage.displayName.lowercase() == meta.displayName.lowercase()
+            results.add(
+                SearchMatch(
+                    image = meta,
+                    grade = m.grade,
+                    score = m.score,
+                    transform = m.transform,
+                    sameSizeBytes = sameSize,
+                    sameName = sameName
+                )
             )
+        }
+        results.sortedWith(
+            compareByDescending<SearchMatch> { it.grade }
+                .thenByDescending { it.score }
         )
     }
 
     /**
-     * 判断一组图片是否保存时间完全一致（精确到秒）
+     * 建双索引并收集匹配对。
+     * 候选 = dHash 索引命中 ∪ pHash 索引命中(两索引各自保证距离 ≤ 15 不漏),
+     * 且只处理 j > i 的有序对,避免重复比较。
+     *
+     * 大库(2 万张级)两个针对性优化:
+     * 1. dHash 门控 —— 三条匹配路径(原向/镜像/旋转)都要求各自的 d 特征距离
+     *    ≤ 当前灵敏度的 SIMILAR 阈值,先用 1~3 次汉明(镜像/转置哈希预计算)
+     *    滤掉 99.99% 的无关候选,再进完整四特征评估;
+     * 2. i 维并行 —— 每张图的候选查询与评估相互独立,按步长分片到多核。
      */
-    private fun allSameSaveTime(images: List<ImageMetadata>): Boolean {
-        if (images.size < 2) return false
-        val firstSecond = images.first().dateAdded / 1000
-        return images.all { it.dateAdded / 1000 == firstSecond }
+    private suspend fun collectMatches(
+        fingerprints: List<Fingerprint>,
+        imagesById: Map<Long, EngineImage>,
+        sensitivity: Matcher.Sensitivity,
+        onProgress: (checked: Int, total: Int) -> Unit
+    ): List<PairMatch> = coroutineScope {
+        val n = fingerprints.size
+        if (n < 2) return@coroutineScope emptyList()
+
+        val dIndex = LshIndex(n)
+        val pIndex = LshIndex(n)
+        fingerprints.forEachIndexed { i, fp ->
+            dIndex.add(i, fp.dHash)
+            pIndex.add(i, fp.pHash)
+        }
+
+        // 门控用的预计算变换(不在内层循环做位变换)
+        val gate = Matcher.SIMILAR_THRESHOLDS.getValue(sensitivity).d
+        val dMirror = LongArray(n) { PerceptualHasher.mirrorDHash(fingerprints[it].dHash) }
+        val dvTransposed = LongArray(n) { PerceptualHasher.transposeBits8x8(fingerprints[it].dHashV) }
+
+        val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
+        val progress = AtomicInteger()
+
+        val parts = (0 until workers).map { w ->
+            async(Dispatchers.Default) {
+                val bufD = IntArray(n)
+                val bufP = IntArray(n)
+                val candidates = IntArray(n)
+                val seen = BooleanArray(n)
+                val local = ArrayList<PairMatch>()
+
+                var i = w
+                while (i < n) {
+                    val fa = fingerprints[i]
+                    var candCount = 0
+
+                    val countD = dIndex.query(fa.dHash, bufD)
+                    for (k in 0 until countD) {
+                        val j = bufD[k]
+                        if (j > i && !seen[j]) {
+                            seen[j] = true
+                            candidates[candCount++] = j
+                        }
+                    }
+                    val countP = pIndex.query(fa.pHash, bufP)
+                    for (k in 0 until countP) {
+                        val j = bufP[k]
+                        if (j > i && !seen[j]) {
+                            seen[j] = true
+                            candidates[candCount++] = j
+                        }
+                    }
+
+                    for (k in 0 until candCount) {
+                        val j = candidates[k]
+                        seen[j] = false
+                        val fb = fingerprints[j]
+                        // dHash 门控:原向 / 镜像 / 旋转三条路径的 d 特征全部超阈值 → 必不匹配
+                        if (PerceptualHasher.hamming(fa.dHash, fb.dHash) > gate &&
+                            PerceptualHasher.hamming(fa.dHash, dMirror[j]) > gate
+                        ) {
+                            // H(x, ~y) = 64 - H(x, y),一次汉明覆盖旋转的 ±两种方向
+                            val hT = PerceptualHasher.hamming(fa.dHash, dvTransposed[j])
+                            if (minOf(hT, 64 - hT) > gate) continue
+                        }
+                        Matcher.evaluate(fa, fb, imagesById, sensitivity)
+                            ?.let { local.add(it) }
+                    }
+
+                    val done = progress.incrementAndGet()
+                    if (done % 500 == 0) onProgress(done, n)
+                    i += workers
+                }
+                local
+            }
+        }
+
+        val matches = parts.flatMap { it.await() }
+        onProgress(n, n)
+        matches
     }
 
-    /**
-     * 判断一组图片是否保存时间 AND 文件大小完全相同（精确到秒）。
-     * 时间戳+大小都一致时，很可能是同一份文件被系统在不同路径下重复索引，
-     * dHash 匹配时应排除以避免重复显示。
-     */
-    private fun allSameTimeAndSize(images: List<ImageMetadata>): Boolean {
-        if (images.size < 2) return false
-        val firstSecond = images.first().dateAdded / 1000
-        val firstSize = images.first().sizeBytes
-        return images.all { it.dateAdded / 1000 == firstSecond && it.sizeBytes == firstSize }
+    private fun ImageMetadata.toEngineImage() = EngineImage(
+        id = id,
+        displayNameLower = displayName.lowercase(),
+        sizeBytes = sizeBytes,
+        width = width,
+        height = height,
+        dateAddedMs = dateAdded
+    )
+
+    /** 供 UI 显示的调试信息(汉明距离),保留给预览页扩展使用。 */
+    fun debugDistance(a: Fingerprint, b: Fingerprint): String {
+        return "a=${PerceptualHasher.hamming(a.aHash, b.aHash)} " +
+            "d=${PerceptualHasher.hamming(a.dHash, b.dHash)} " +
+            "dv=${PerceptualHasher.hamming(a.dHashV, b.dHashV)} " +
+            "p=${PerceptualHasher.hamming(a.pHash, b.pHash)}"
     }
 }
