@@ -55,3 +55,4 @@ build_log.txt
 build_log2.txt
 build_err.txt
 build_err2.txt
+*.jks
