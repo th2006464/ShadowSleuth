@@ -66,7 +66,8 @@ class ImageScanner(private val context: Context) {
                         width = width,
                         height = height,
                         mimeType = cursor.getString(columnIndexes.mimeType) ?: "image/*",
-                        dateModifiedSec = cursor.getLong(columnIndexes.dateModified)
+                        dateModifiedSec = cursor.getLong(columnIndexes.dateModified),
+                        dateTakenMs = cursor.getLong(columnIndexes.dateTaken)
                     )
                 )
                 count++
@@ -86,6 +87,7 @@ class ImageScanner(private val context: Context) {
             MediaStore.Images.Media.SIZE,
             MediaStore.Images.Media.DATE_ADDED,
             MediaStore.Images.Media.DATE_MODIFIED,
+            MediaStore.Images.Media.DATE_TAKEN,
             MediaStore.Images.Media.WIDTH,
             MediaStore.Images.Media.HEIGHT,
             MediaStore.Images.Media.MIME_TYPE
@@ -102,6 +104,7 @@ class ImageScanner(private val context: Context) {
         val size = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
         val dateAdded = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
         val dateModified = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+        val dateTaken = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
         val width = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.WIDTH)
         val height = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.HEIGHT)
         val mimeType = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
@@ -122,6 +125,7 @@ class ImageScanner(private val context: Context) {
             var height = 0
             var mimeType = "image/*"
             var dateModified = 0L
+            var dateTaken = 0L
 
             try {
                 context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -137,6 +141,7 @@ class ImageScanner(private val context: Context) {
                         val mimeIdx = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
                         val dataIdx = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
                         val modIdx = cursor.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+                        val takenIdx = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
 
                         if (displayNameIdx >= 0) displayName = cursor.getString(displayNameIdx) ?: displayName
                         if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
@@ -145,6 +150,7 @@ class ImageScanner(private val context: Context) {
                         if (mimeIdx >= 0) mimeType = cursor.getString(mimeIdx) ?: mimeType
                         if (dataIdx >= 0) path = cursor.getString(dataIdx) ?: path
                         if (modIdx >= 0) dateModified = cursor.getLong(modIdx)
+                        if (takenIdx >= 0) dateTaken = cursor.getLong(takenIdx)
                     }
                 }
             } catch (_: Exception) {
@@ -161,7 +167,8 @@ class ImageScanner(private val context: Context) {
                 width = width,
                 height = height,
                 mimeType = mimeType,
-                dateModifiedSec = dateModified
+                dateModifiedSec = dateModified,
+                dateTakenMs = dateTaken
             )
         }
     }

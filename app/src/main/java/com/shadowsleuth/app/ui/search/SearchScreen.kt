@@ -393,11 +393,13 @@ private fun SearchMatchRow(
             )
             Text(
                 text = buildString {
-                    append(match.image.formattedSize)
-                    if (match.image.dateAdded > 0) {
+                    val d = match.image.bestDateMs
+                    if (d > 0) {
+                        append("拍摄 ")
+                        append(dateFmt.format(Date(d)))
                         append(" · ")
-                        append(dateFmt.format(Date(match.image.dateAdded)))
                     }
+                    append(match.image.formattedSize)
                     if (match.sameSizeBytes) append(" · 字节相同")
                     if (match.sameName) append(" · 同名")
                 },

@@ -67,6 +67,9 @@ fun ImageDetailDialog(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             DetailRow("名称", image.displayName)
+            if (image.bestDateMs > 0) {
+                DetailRow("拍摄时间", dateFmt.format(Date(image.bestDateMs)))
+            }
             DetailRow("大小", image.formattedSize)
             DetailRow("尺寸", image.formattedDimensions)
             DetailRow("格式", image.mimeType)

@@ -61,7 +61,7 @@ object ClusterBuilder {
             val recommended = memberImages.maxWith(
                 compareBy<EngineImage> { it.width.toLong() * it.height }
                     .thenBy { it.sizeBytes }
-                    .thenBy { -it.dateAddedMs }
+                    .thenBy { -it.dateMs }
             )
 
             // 成员排序:代表在前,其余按分数降序 → 质量降序
@@ -85,8 +85,8 @@ object ClusterBuilder {
             val avgScore = ordered.drop(1).map { scores.getValue(it.id) }.average()
                 .let { if (it.isNaN()) 100 else it.toInt() }
             val wasted = ordered.filter { it.id != recommended.id }.sumOf { it.sizeBytes }
-            val newest = ordered.maxOf { it.dateAddedMs }
-            val oldest = ordered.minOf { it.dateAddedMs }
+            val newest = ordered.maxOf { it.dateMs }
+            val oldest = ordered.minOf { it.dateMs }
 
             groups.add(
                 EngineGroup(

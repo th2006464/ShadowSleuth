@@ -79,6 +79,11 @@ fun PreviewScreen(
             // 文件信息
             AppleListSection(header = "文件") {
                 AppleListRow("名称", value = image.displayName, showDivider = true)
+                AppleListRow(
+                    "拍摄时间",
+                    value = if (image.bestDateMs > 0) dateFmt.format(Date(image.bestDateMs)) else "—",
+                    showDivider = true
+                )
                 AppleListRow("大小", value = image.formattedSize, showDivider = true)
                 AppleListRow("尺寸", value = image.formattedDimensions, showDivider = true)
                 AppleListRow("格式", value = image.mimeType, showDivider = true)

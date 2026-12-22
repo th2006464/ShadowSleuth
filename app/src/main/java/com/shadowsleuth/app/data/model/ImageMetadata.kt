@@ -16,13 +16,27 @@ data class ImageMetadata(
     val height: Int,
     val mimeType: String,
     /** MediaStore DATE_MODIFIED(秒)。用于指纹缓存失效判断。 */
-    val dateModifiedSec: Long = 0L
+    val dateModifiedSec: Long = 0L,
+    /** MediaStore DATE_TAKEN(毫秒,来自 EXIF 拍摄时间;部分图片来源可能缺失为 0)。 */
+    val dateTakenMs: Long = 0L
 ) {
     val formattedSize: String
         get() = formatBytes(sizeBytes)
 
     val formattedDimensions: String
         get() = "${width} × $height"
+
+    /**
+     * 展示用的"照片时间":拍摄时间优先,缺失时退回入库时间,再退回文件修改时间。
+     * 本应用的定位是以时间为核心的检索工具,该值贯穿搜索结果/分组/排序。
+     */
+    val bestDateMs: Long
+        get() = when {
+            dateTakenMs > 0 -> dateTakenMs
+            dateAdded > 0 -> dateAdded
+            dateModifiedSec > 0 -> dateModifiedSec * 1000
+            else -> 0L
+        }
 
     companion object {
         fun formatBytes(bytes: Long): String {
