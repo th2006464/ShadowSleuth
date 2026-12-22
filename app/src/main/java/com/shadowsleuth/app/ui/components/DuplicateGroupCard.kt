@@ -46,7 +46,7 @@ import java.util.Locale
  * - 等级徽章 + 组内数量 + 平均相似度;
  * - 横向缩略图,每张覆盖相似度百分比与变换标签;
  * - 建议保留的图片带绿色对勾标记(craft:一个视觉锚点,不堆装饰);
- * - 底部数据行:组保存时间范围 + 可释放空间。
+ * - 底部数据行:可释放空间(每张图的具体保存时间在缩略图下方)。
  */
 @Composable
 fun DuplicateGroupCard(
@@ -56,7 +56,6 @@ fun DuplicateGroupCard(
     modifier: Modifier = Modifier
 ) {
     val c = LocalAppleColors.current
-    val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
     Column(
         modifier = modifier
@@ -101,22 +100,12 @@ fun DuplicateGroupCard(
 
         Spacer(Modifier.height(12.dp))
 
-        // 底部数据行:保存时间范围(每张图的具体时间在缩略图下方)
+        // 底部数据行:仅保留可释放空间(每张图的具体保存时间已在缩略图下方)
         Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val range = if (group.oldestDateMs == group.newestDateMs) {
-                dateFmt.format(Date(group.oldestDateMs))
-            } else {
-                "${dateFmt.format(Date(group.oldestDateMs))} ~ ${dateFmt.format(Date(group.newestDateMs))}"
-            }
-            Text(
-                text = range,
-                style = IosText.footnote,
-                color = c.label
-            )
-            Spacer(Modifier.weight(1f))
             Text(
                 text = "可释放 ${group.wastedSpaceText}",
                 style = IosText.caption1,
