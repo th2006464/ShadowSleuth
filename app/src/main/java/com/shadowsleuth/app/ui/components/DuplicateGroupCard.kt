@@ -1,6 +1,7 @@
 package com.shadowsleuth.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
@@ -45,7 +46,7 @@ import java.util.Locale
  * - 等级徽章 + 组内数量 + 平均相似度;
  * - 横向缩略图,每张覆盖相似度百分比与变换标签;
  * - 建议保留的图片带绿色对勾标记(craft:一个视觉锚点,不堆装饰);
- * - 底部数据行:组时间范围(拍摄时间,精确到分钟)+ 可释放空间。
+ * - 底部数据行:组保存时间范围 + 可释放空间。
  */
 @Composable
 fun DuplicateGroupCard(
@@ -100,7 +101,7 @@ fun DuplicateGroupCard(
 
         Spacer(Modifier.height(12.dp))
 
-        // 底部数据行:时间是本应用的一等信息,置于左侧
+        // 底部数据行:保存时间范围(每张图的具体时间在缩略图下方)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -110,10 +111,8 @@ fun DuplicateGroupCard(
             } else {
                 "${dateFmt.format(Date(group.oldestDateMs))} ~ ${dateFmt.format(Date(group.newestDateMs))}"
             }
-            // 组内存在无 EXIF 的图时如实标注,建库时可判断时间可信度
-            val allExif = group.images.all { it.image.hasExifTime }
             Text(
-                text = if (allExif) range else "$range · 部分为入库时间",
+                text = range,
                 style = IosText.footnote,
                 color = c.label
             )
@@ -135,65 +134,100 @@ private fun GroupThumb(
     onLongClick: () -> Unit
 ) {
     val c = LocalAppleColors.current
-    Box(
-        modifier = Modifier
-            .size(width = 108.dp, height = 138.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    // 每张图的具体保存时间直接可见;EXIF 拍摄时间点击后在详情中查看
+    Column(
+        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        ThumbnailImage(
-            image = groupImage.image,
-            modifier = Modifier.size(width = 108.dp, height = 138.dp),
-            cornerRadius = 12.dp
-        )
-        // 底部渐变 + 分数
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
-                    )
+                .size(108.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .border(
+                    width = if (groupImage.isRecommended) 2.dp else 1.dp,
+                    color = if (groupImage.isRecommended) c.green else c.separator,
+                    shape = RoundedCornerShape(12.dp)
                 )
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            contentAlignment = Alignment.BottomStart
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "${groupImage.score}%",
-                    style = IosText.caption1.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.White
-                )
-                if (groupImage.transform != MatchTransform.NONE) {
-                    Spacer(Modifier.width(4.dp))
+            ThumbnailImage(
+                image = groupImage.image,
+                modifier = Modifier.size(108.dp),
+                cornerRadius = 12.dp
+            )
+            // 底部渐变 + 分数
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                        )
+                    )
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                contentAlignment = Alignment.BottomStart
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = groupImage.transform.label,
-                        style = IosText.caption2,
-                        color = Color.White.copy(alpha = 0.85f)
+                        text = "${groupImage.score}%",
+                        style = IosText.caption1.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                    if (groupImage.transform != MatchTransform.NONE) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = groupImage.transform.label,
+                            style = IosText.caption2,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+            // 建议保留标记
+            if (groupImage.isRecommended) {
+                Box(
+                    modifier = Modifier
+                        .padding(6.dp)
+                        .size(20.dp)
+                        .align(Alignment.TopEnd)
+                        .clip(CircleShape)
+                        .background(c.green),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = "建议保留",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }
         }
-        // 建议保留标记
-        if (groupImage.isRecommended) {
-            Box(
-                modifier = Modifier
-                    .padding(6.dp)
-                    .size(20.dp)
-                    .align(Alignment.TopEnd)
-                    .clip(CircleShape)
-                    .background(c.green),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Filled.Check,
-                    contentDescription = "建议保留",
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp)
-                )
-            }
+        Spacer(Modifier.height(4.dp))
+        val saved = groupImage.image.savedDateMs
+        if (saved > 0) {
+            Text(
+                text = dateFmt.format(Date(saved)),
+                style = IosText.caption2,
+                color = c.label,
+                maxLines = 1
+            )
+            Text(
+                text = timeFmt.format(Date(saved)),
+                style = IosText.caption2.copy(fontWeight = FontWeight.SemiBold),
+                color = c.label2,
+                maxLines = 1
+            )
+        } else {
+            Text(
+                text = "时间未知",
+                style = IosText.caption2,
+                color = c.label3,
+                maxLines = 1
+            )
         }
     }
 }

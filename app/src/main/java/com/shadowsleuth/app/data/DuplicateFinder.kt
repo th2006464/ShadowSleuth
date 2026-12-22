@@ -198,7 +198,7 @@ class DuplicateFinder {
         sizeBytes = sizeBytes,
         width = width,
         height = height,
-        dateMs = bestDateMs
+        dateMs = savedDateMs
     )
 
     /** 供 UI 显示的调试信息(汉明距离),保留给预览页扩展使用。 */

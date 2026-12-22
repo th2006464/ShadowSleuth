@@ -40,7 +40,7 @@ data class EngineImage(
     val sizeBytes: Long,
     val width: Int,
     val height: Int,
-    /** 展示用的照片时间(拍摄时间优先,见 ImageMetadata.bestDateMs)。 */
+    /** 展示用的照片时间(保存时间,见 ImageMetadata.savedDateMs)。 */
     val dateMs: Long
 )
 

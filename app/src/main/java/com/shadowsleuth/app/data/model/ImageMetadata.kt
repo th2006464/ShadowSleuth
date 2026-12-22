@@ -27,27 +27,14 @@ data class ImageMetadata(
         get() = "${width} × $height"
 
     /**
-     * 展示用的"照片时间":拍摄时间优先,缺失时退回入库时间,再退回文件修改时间。
-     * 本应用的定位是以时间为核心的检索工具,该值贯穿搜索结果/分组/排序。
+     * 默认展示用的"保存时间":照片保存到手机的时间(入库时间优先,退回文件修改时间)。
+     * 这是列表/缩略图/排序的默认时间;EXIF 拍摄时间在点击图片后的详情中单独显示。
      */
-    val bestDateMs: Long
+    val savedDateMs: Long
         get() = when {
-            dateTakenMs > 0 -> dateTakenMs
             dateAdded > 0 -> dateAdded
             dateModifiedSec > 0 -> dateModifiedSec * 1000
             else -> 0L
-        }
-
-    /** 时间是否来自 EXIF(可信度最高,建库时优先采信)。 */
-    val hasExifTime: Boolean
-        get() = dateTakenMs > 0
-
-    /** [bestDateMs] 的时间来源标签:拍摄(EXIF)/ 入库 / 文件。 */
-    val timeSourceLabel: String
-        get() = when {
-            dateTakenMs > 0 -> "拍摄"
-            dateAdded > 0 -> "入库"
-            else -> "文件"
         }
 
     companion object {
