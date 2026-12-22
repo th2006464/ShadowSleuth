@@ -53,6 +53,7 @@ fun SettingsScreen(
     val sensitivity by viewModel.sensitivity.collectAsState()
     val minSizeKb by viewModel.minSizeKb.collectAsState()
     val cacheSize by viewModel.cacheSize.collectAsState()
+    val cacheBytes by viewModel.cacheBytes.collectAsState()
     val cacheSavedAt by viewModel.cacheSavedAt.collectAsState()
     val deleteEnabled by viewModel.deletePermissionEnabled.collectAsState()
 
@@ -129,7 +130,7 @@ fun SettingsScreen(
             ) {
                 AppleListRow(
                     title = "已缓存",
-                    value = "$cacheSize 条",
+                    value = "$cacheSize 条 · ${formatBytes(cacheBytes)}",
                     icon = Icons.Filled.Memory
                 )
                 AppleListRow(
@@ -200,4 +201,11 @@ private fun nextMinSize(currentKb: Int): Int {
     val steps = listOf(0, 30, 50, 100, 200, 500)
     val idx = steps.indexOf(currentKb)
     return if (idx < 0 || idx >= steps.size - 1) steps.first() else steps[idx + 1]
+}
+
+/** 字节数 → 人类可读(KB / MB,一位小数)。 */
+private fun formatBytes(bytes: Long): String = when {
+    bytes <= 0 -> "0 KB"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> String.format(Locale.getDefault(), "%.1f MB", bytes / (1024.0 * 1024.0))
 }

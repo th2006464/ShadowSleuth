@@ -143,6 +143,9 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     private val _cacheSize = MutableStateFlow(0)
     val cacheSize: StateFlow<Int> = _cacheSize.asStateFlow()
 
+    private val _cacheBytes = MutableStateFlow(0L)
+    val cacheBytes: StateFlow<Long> = _cacheBytes.asStateFlow()
+
     private val _cacheSavedAt = MutableStateFlow(0L)
     val cacheSavedAt: StateFlow<Long> = _cacheSavedAt.asStateFlow()
 
@@ -154,6 +157,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             scanCache = java.util.concurrent.ConcurrentHashMap(cacheStore.load())
             _cacheSize.value = scanCache.size
+            _cacheBytes.value = cacheStore.fileSizeBytes()
         }
     }
 
@@ -161,6 +165,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     fun clearCache() {
         scanCache.clear()
         _cacheSize.value = 0
+        _cacheBytes.value = 0L
         _cacheSavedAt.value = 0L
         cacheStore.clearSync()
     }
@@ -227,6 +232,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                             sinceLastSave = 0
                             cacheStore.save(scanCache, ids)
                             _cacheSavedAt.value = System.currentTimeMillis()
+                            _cacheBytes.value = cacheStore.fileSizeBytes()
                         }
                     }
                 )
@@ -235,6 +241,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                 _cacheSize.value = scanCache.size
                 _cacheSavedAt.value = System.currentTimeMillis()
                 cacheStore.save(scanCache, ids)
+                _cacheBytes.value = cacheStore.fileSizeBytes()
 
                 // 过滤未成功的指纹,保持与元数据一一对应
                 val pairs = fingerprints.mapIndexedNotNull { i, fp ->
@@ -266,6 +273,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     _cacheSize.value = scanCache.size
                     _cacheSavedAt.value = System.currentTimeMillis()
+                    _cacheBytes.value = cacheStore.fileSizeBytes()
                 }
                 _scanState.value = ScanState.Idle
             } catch (e: Exception) {

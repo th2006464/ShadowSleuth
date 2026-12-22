@@ -95,4 +95,7 @@ class HashCacheStore(context: Context) {
     fun clearSync() {
         file.delete()
     }
+
+    /** 缓存文件当前占用磁盘的字节数(文件不存在时为 0)。 */
+    fun fileSizeBytes(): Long = if (file.exists()) file.length() else 0L
 }

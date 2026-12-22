@@ -95,7 +95,7 @@ fun LibraryScreen(
         item(key = "sensitivity") {
             AppleListSection(
                 header = "匹配灵敏度",
-                footer = "宽松会找出更多相似的图(可能包含误报);严格只保留几乎一致的图。更改后重新扫描生效。"
+                footer = "灵敏度只影响「相似」档的下限:宽松 ≈78 分 · 均衡 ≈81 分 · 严格 ≈86 分。「完全重复」与「高度相似」两档(≥87 分)各灵敏度下相同。更改后重新扫描生效(指纹有缓存,重扫很快)。"
             ) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
                     AppleSegmented(
