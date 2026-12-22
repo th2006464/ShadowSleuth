@@ -67,8 +67,9 @@ fun ImageDetailDialog(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             DetailRow("名称", image.displayName)
-            if (image.bestDateMs > 0) {
-                DetailRow("拍摄时间", dateFmt.format(Date(image.bestDateMs)))
+            // 仅真实 EXIF 时间才称"拍摄时间";否则不显示该行,避免与入库时间重复误导
+            if (image.hasExifTime) {
+                DetailRow("拍摄时间(EXIF)", dateFmt.format(Date(image.dateTakenMs)))
             }
             DetailRow("大小", image.formattedSize)
             DetailRow("尺寸", image.formattedDimensions)

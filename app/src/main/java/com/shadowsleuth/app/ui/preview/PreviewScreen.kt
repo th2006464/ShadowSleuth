@@ -80,8 +80,8 @@ fun PreviewScreen(
             AppleListSection(header = "文件") {
                 AppleListRow("名称", value = image.displayName, showDivider = true)
                 AppleListRow(
-                    "拍摄时间",
-                    value = if (image.bestDateMs > 0) dateFmt.format(Date(image.bestDateMs)) else "—",
+                    "拍摄时间(EXIF)",
+                    value = if (image.hasExifTime) dateFmt.format(Date(image.dateTakenMs)) else "—",
                     showDivider = true
                 )
                 AppleListRow("大小", value = image.formattedSize, showDivider = true)

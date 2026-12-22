@@ -395,7 +395,8 @@ private fun SearchMatchRow(
                 text = buildString {
                     val d = match.image.bestDateMs
                     if (d > 0) {
-                        append("拍摄 ")
+                        append(match.image.timeSourceLabel)
+                        append(" ")
                         append(dateFmt.format(Date(d)))
                         append(" · ")
                     }

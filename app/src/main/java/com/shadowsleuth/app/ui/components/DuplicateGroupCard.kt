@@ -110,8 +110,10 @@ fun DuplicateGroupCard(
             } else {
                 "${dateFmt.format(Date(group.oldestDateMs))} ~ ${dateFmt.format(Date(group.newestDateMs))}"
             }
+            // 组内存在无 EXIF 的图时如实标注,建库时可判断时间可信度
+            val allExif = group.images.all { it.image.hasExifTime }
             Text(
-                text = range,
+                text = if (allExif) range else "$range · 部分为入库时间",
                 style = IosText.footnote,
                 color = c.label
             )

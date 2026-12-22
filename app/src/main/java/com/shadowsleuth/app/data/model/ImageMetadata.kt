@@ -38,6 +38,18 @@ data class ImageMetadata(
             else -> 0L
         }
 
+    /** 时间是否来自 EXIF(可信度最高,建库时优先采信)。 */
+    val hasExifTime: Boolean
+        get() = dateTakenMs > 0
+
+    /** [bestDateMs] 的时间来源标签:拍摄(EXIF)/ 入库 / 文件。 */
+    val timeSourceLabel: String
+        get() = when {
+            dateTakenMs > 0 -> "拍摄"
+            dateAdded > 0 -> "入库"
+            else -> "文件"
+        }
+
     companion object {
         fun formatBytes(bytes: Long): String {
             if (bytes < 1024) return "$bytes B"
