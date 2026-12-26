@@ -38,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -205,7 +206,13 @@ private fun MainApp(
                 val imageId = backStackEntry.arguments?.getString("imageId")
                 val image = imageId?.toLongOrNull()?.let { viewModel.findImageById(it) }
                 if (image != null) {
-                    PreviewScreen(image = image, onBack = { navController.popBackStack() })
+                    // 左右滑动的照片序列:整库按保存时间升序(每次进入预览计算一次)
+                    val swipeImages = remember(imageId) { viewModel.timeSortedLibrary() }
+                    PreviewScreen(
+                        image = image,
+                        images = swipeImages,
+                        onBack = { navController.popBackStack() }
+                    )
                 } else {
                     Box(
                         modifier = Modifier.fillMaxSize(),

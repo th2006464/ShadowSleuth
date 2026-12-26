@@ -153,6 +153,13 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
 
     /**
+     * 全库按保存时间升序的照片列表,供预览页左右滑动切换(左滑更早、右滑更晚)。
+     * 每次进入预览时计算一次(2 万张排序仅数毫秒),不缓存以免与库变更失去同步。
+     */
+    fun timeSortedLibrary(): List<ImageMetadata> =
+        libraryImages.sortedBy { it.savedDateMs }
+
+    /**
      * 按保存时间取 [target] 前后各 [count] 张的邻近照片(含 target 自身,时间升序)。
      * 供九宫格时间上下文浏览;若 target 不在库中(外部样本),按时间位置插入。
      */
