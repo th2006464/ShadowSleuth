@@ -175,16 +175,25 @@ fun SearchScreen(
                     }
 
                     is SearchState.Ready -> {
-                        item(key = "sample") {
-                            SampleCard(
-                                sample = state.sample,
-                                onReplace = {
+                        // 独立的更换按钮:置顶,不再挤在样本卡右上角
+                        item(key = "replaceSample") {
+                            AppleButton(
+                                text = "更换样本图片",
+                                onClick = {
                                     pickImage.launch(
                                         PickVisualMediaRequest(
                                             ActivityResultContracts.PickVisualMedia.ImageOnly
                                         )
                                     )
                                 },
+                                icon = Icons.Filled.AddPhotoAlternate,
+                                fullWidth = true,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                        item(key = "sample") {
+                            SampleCard(
+                                sample = state.sample,
                                 onClear = { viewModel.clearSearchSample() }
                             )
                         }
@@ -302,7 +311,6 @@ fun SearchScreen(
 @Composable
 private fun SampleCard(
     sample: ImageMetadata,
-    onReplace: () -> Unit,
     onClear: () -> Unit
 ) {
     val c = LocalAppleColors.current
@@ -336,15 +344,6 @@ private fun SampleCard(
             )
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = "更换",
-                style = IosText.subhead.copy(fontWeight = FontWeight.SemiBold),
-                color = c.accentText,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onReplace)
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            )
             Text(
                 text = "清除",
                 style = IosText.footnote,
