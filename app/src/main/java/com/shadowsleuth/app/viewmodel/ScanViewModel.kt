@@ -152,6 +152,29 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
     private var scanJob: Job? = null
     private var searchJob: Job? = null
 
+    /**
+     * 按保存时间取 [target] 前后各 [count] 张的邻近照片(含 target 自身,时间升序)。
+     * 供九宫格时间上下文浏览;若 target 不在库中(外部样本),按时间位置插入。
+     */
+    fun timeNeighborsOf(target: ImageMetadata, count: Int = 4): List<ImageMetadata> {
+        val sorted = libraryImages.sortedBy { it.savedDateMs }
+        if (sorted.isEmpty()) return listOf(target)
+        val idx = sorted.indexOfFirst { it.id == target.id }
+        if (idx >= 0) {
+            val from = (idx - count).coerceAtLeast(0)
+            val to = (idx + count + 1).coerceAtMost(sorted.size)
+            return sorted.subList(from, to).toList()
+        }
+        var pos = sorted.indexOfFirst { it.savedDateMs > target.savedDateMs }
+        if (pos < 0) pos = sorted.size
+        val from = (pos - count).coerceAtLeast(0)
+        return buildList {
+            addAll(sorted.subList(from, pos))
+            add(target)
+            addAll(sorted.subList(pos, (pos + count).coerceAtMost(sorted.size)))
+        }
+    }
+
     init {
         // 冷启动异步加载缓存,不阻塞 UI
         viewModelScope.launch {

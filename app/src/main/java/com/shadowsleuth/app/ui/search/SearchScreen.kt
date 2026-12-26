@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ImageSearch
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,6 +58,7 @@ import com.shadowsleuth.app.ui.components.GradeBadge
 import com.shadowsleuth.app.ui.components.ImageActionSheet
 import com.shadowsleuth.app.ui.components.ImageDetailDialog
 import com.shadowsleuth.app.ui.components.ThumbnailImage
+import com.shadowsleuth.app.ui.components.TimeContextGridDialog
 import com.shadowsleuth.app.ui.theme.IosText
 import com.shadowsleuth.app.ui.theme.LocalAppleColors
 import com.shadowsleuth.app.viewmodel.ScanState
@@ -87,6 +90,7 @@ fun SearchScreen(
     var showActionSheet by remember { mutableStateOf(false) }
     var showDetailDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var gridTarget by remember { mutableStateOf<ImageMetadata?>(null) }
 
     val pickImage = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -213,7 +217,8 @@ fun SearchScreen(
                                     onLongClick = {
                                         selectedImage = match.image
                                         showActionSheet = true
-                                    }
+                                    },
+                                    onShowTimeContext = { gridTarget = match.image }
                                 )
                             }
                         }
@@ -262,6 +267,15 @@ fun SearchScreen(
     }
     if (showDetailDialog && selectedImage != null) {
         ImageDetailDialog(image = selectedImage!!, onDismiss = { showDetailDialog = false })
+    }
+    // 时间上下文九宫格:结果图居中,前后各 4 张邻近照片
+    gridTarget?.let { target ->
+        TimeContextGridDialog(
+            target = target,
+            neighbors = viewModel.timeNeighborsOf(target),
+            onImageClick = onImageClick,
+            onDismiss = { gridTarget = null }
+        )
     }
     if (showDeleteDialog && selectedImage != null) {
         DeleteConfirmDialog(
@@ -324,12 +338,12 @@ private fun SampleCard(
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = "更换",
-                style = IosText.footnote.copy(fontWeight = FontWeight.Medium),
+                style = IosText.subhead.copy(fontWeight = FontWeight.SemiBold),
                 color = c.accentText,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onReplace)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             )
             Text(
                 text = "清除",
@@ -349,7 +363,8 @@ private fun SampleCard(
 private fun SearchMatchRow(
     match: SearchMatch,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    onShowTimeContext: () -> Unit
 ) {
     val c = LocalAppleColors.current
     val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
@@ -409,5 +424,18 @@ private fun SearchMatchRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        // 时间上下文入口:九宫格查看该图保存时间前后的照片
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.Outlined.GridView,
+            contentDescription = "时间上下文",
+            tint = c.accentText,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(c.gray)
+                .clickable(onClick = onShowTimeContext)
+                .padding(8.dp)
+        )
     }
 }
