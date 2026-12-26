@@ -1,10 +1,18 @@
 package com.shadowsleuth.app.ui.settings
 
+import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Environment
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CleaningServices
@@ -12,6 +20,7 @@ import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PhotoSizeSelectSmall
+import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,9 +28,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.shadowsleuth.app.BuildConfig
+import com.shadowsleuth.app.data.UpdateChecker
 import com.shadowsleuth.app.data.engine.Matcher
 import com.shadowsleuth.app.ui.components.AppleAlertDialog
 import com.shadowsleuth.app.ui.components.AppleListRow
@@ -35,6 +48,7 @@ import com.shadowsleuth.app.ui.theme.LocalAppleColors
 import com.shadowsleuth.app.ui.theme.ThemeMode
 import com.shadowsleuth.app.ui.theme.ThemeViewModel
 import com.shadowsleuth.app.viewmodel.ScanViewModel
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -58,8 +72,45 @@ fun SettingsScreen(
     val deleteEnabled by viewModel.deletePermissionEnabled.collectAsState()
 
     var showClearCache by remember { mutableStateOf(false) }
+    var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val c = LocalAppleColors.current
     val dateFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+
+    fun checkForUpdate() {
+        if (updateState == UpdateUiState.Checking) return
+        updateState = UpdateUiState.Checking
+        scope.launch {
+            val release = UpdateChecker.fetchLatest()
+            updateState = when {
+                release == null -> UpdateUiState.Failed
+                UpdateChecker.isNewer(BuildConfig.VERSION_NAME, release.tagName) ->
+                    UpdateUiState.Available(release)
+                else -> UpdateUiState.UpToDate
+            }
+        }
+    }
+
+    fun downloadApk(release: UpdateChecker.ReleaseInfo) {
+        runCatching {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val request = DownloadManager.Request(Uri.parse(release.apkUrl))
+                .setTitle("双影密探 ${release.tagName}")
+                .setDescription("下载完成后点击通知安装")
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_DOWNLOADS,
+                    "ShadowSleuth-${release.tagName}.apk"
+                )
+            dm.enqueue(request)
+        }
+    }
+
+    fun openUrl(url: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
 
     AppleScrollScreen(
         title = "设置",
@@ -165,9 +216,29 @@ fun SettingsScreen(
 
         // 关于
         item(key = "about") {
-            AppleListSection(header = "关于") {
-                AppleListRow("版本", value = "2.0.0")
-                AppleListRow("项目主页", value = "GitHub", onClick = null)
+            AppleListSection(
+                header = "关于",
+                footer = "检查更新仅在你点击时联网(GitHub);其余时间应用完全离线。"
+            ) {
+                AppleListRow("版本", value = BuildConfig.VERSION_NAME)
+                AppleListRow(
+                    title = "检查更新",
+                    icon = Icons.Filled.SystemUpdateAlt,
+                    value = when (val s = updateState) {
+                        UpdateUiState.Checking -> "检查中…"
+                        UpdateUiState.UpToDate -> "已是最新"
+                        UpdateUiState.Downloading -> "下载中…"
+                        is UpdateUiState.Available -> "有新版本 ${s.release.tagName}"
+                        UpdateUiState.Failed -> "失败,点击重试"
+                        UpdateUiState.Idle -> null
+                    },
+                    onClick = { checkForUpdate() }
+                )
+                AppleListRow(
+                    "项目主页",
+                    value = "GitHub",
+                    onClick = { openUrl("https://github.com/th2006464/ShadowSleuth") }
+                )
                 AppleListRow("联系方式", value = "微信 Fox_Tang", showDivider = false)
             }
             Spacer(Modifier.height(8.dp))
@@ -195,6 +266,43 @@ fun SettingsScreen(
             dismissText = "取消"
         )
     }
+
+    // 发现新版本:展示更新说明,确认后经系统下载管理器下载 APK
+    val available = updateState as? UpdateUiState.Available
+    if (available != null) {
+        AppleAlertDialog(
+            onDismiss = { updateState = UpdateUiState.Idle },
+            title = "发现新版本 ${available.release.tagName}",
+            confirmText = "下载更新",
+            dismissText = "稍后再说",
+            onConfirm = {
+                downloadApk(available.release)
+                updateState = UpdateUiState.Downloading
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 240.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = available.release.notes.ifBlank { available.release.name },
+                    style = IosText.footnote,
+                    color = c.label2
+                )
+            }
+        }
+    }
+}
+
+/** 更新检查的 UI 状态。 */
+private sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data object UpToDate : UpdateUiState
+    data object Downloading : UpdateUiState
+    data object Failed : UpdateUiState
+    data class Available(val release: UpdateChecker.ReleaseInfo) : UpdateUiState
 }
 
 private fun nextMinSize(currentKb: Int): Int {

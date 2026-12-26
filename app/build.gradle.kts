@@ -33,8 +33,8 @@ android {
         applicationId = "com.shadowsleuth.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "2.4.0"
+        versionCode = 31
+        versionName = "2.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -63,6 +63,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.8"

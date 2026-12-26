@@ -5,6 +5,8 @@
     <!-- 只读权限:扫描/哈希/搜索全程只读,绝不修改原图。
          WRITE_EXTERNAL_STORAGE 仅 Android ≤ 9 的删除功能可能用到(系统不再支持其余写路径)。 -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- 仅"检查更新"时联网访问 GitHub;图片分析始终离线 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"

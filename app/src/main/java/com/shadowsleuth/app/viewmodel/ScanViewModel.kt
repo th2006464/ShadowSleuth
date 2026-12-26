@@ -334,51 +334,43 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
                         return@launch
                     }
 
-                // 库数据
-                if (libraryImages.isEmpty()) {
-                    libraryImages = scanner.scanAllImages(
-                        minSizeBytes = minSizeKb.value * 1024L
-                    )
-                }
-                if (!libraryIndexed) {
-                    val (fingerprints, _) = loader.computeBatch(
-                        images = libraryImages,
-                        cache = scanCache,
-                        onProgress = { done, total ->
-                            _searchState.value =
-                                SearchState.Computing(done, total, "正在建立指纹库…")
-                        }
-                    )
-                    val validIds = HashSet<Long>(libraryImages.size * 2)
-                    libraryImages.forEach { validIds.add(it.id) }
-                    fingerprints.forEachIndexed { i, fp ->
-                        if (fp != null) {
-                            val img = libraryImages[i]
-                            scanCache[img.id] = HashCacheStore.CacheEntry(
-                                id = img.id,
-                                sizeBytes = img.sizeBytes,
-                                dateModifiedSec = img.dateModifiedSec,
-                                fingerprint = Fingerprint(
-                                    imageId = img.id,
-                                    aHash = fp.aHash,
-                                    dHash = fp.dHash,
-                                    dHashV = fp.dHashV,
-                                    pHash = fp.pHash
-                                )
-                            )
-                        }
+                // 增量刷新索引:每次搜索都重扫 MediaStore(纯查询,秒级),
+                // computeBatch 内部走指纹缓存 —— 未变更的图片直接命中,
+                // 只为新增/变更的图片补算指纹,新照片无需全量重建
+                val freshImages = scanner.scanAllImages(
+                    minSizeBytes = minSizeKb.value * 1024L
+                )
+                val (fingerprints, _) = loader.computeBatch(
+                    images = freshImages,
+                    cache = scanCache,
+                    onProgress = { done, total ->
+                        _searchState.value =
+                            SearchState.Computing(done, total, "正在更新索引…")
                     }
-                    _cacheSize.value = scanCache.size
-                    _cacheSavedAt.value = System.currentTimeMillis()
-                    cacheStore.save(scanCache, validIds)
+                )
+                val validIds = HashSet<Long>(freshImages.size * 2)
+                freshImages.forEach { validIds.add(it.id) }
+                fingerprints.forEachIndexed { i, fp ->
+                    if (fp != null) {
+                        val img = freshImages[i]
+                        scanCache[img.id] = HashCacheStore.CacheEntry(
+                            id = img.id,
+                            sizeBytes = img.sizeBytes,
+                            dateModifiedSec = img.dateModifiedSec,
+                            fingerprint = fp
+                        )
+                    }
+                }
+                _cacheSize.value = scanCache.size
+                _cacheSavedAt.value = System.currentTimeMillis()
+                cacheStore.save(scanCache, validIds)
 
-                    val pairs = fingerprints.mapIndexedNotNull { i, fp ->
-                        fp?.let { libraryImages[i] to it }
-                    }
-                    libraryImages = pairs.map { it.first }
-                    libraryFingerprints = pairs.map { it.second }
-                    libraryIndexed = true
+                val pairs = fingerprints.mapIndexedNotNull { i, fp ->
+                    fp?.let { freshImages[i] to it }
                 }
+                libraryImages = pairs.map { it.first }
+                libraryFingerprints = pairs.map { it.second }
+                libraryIndexed = true
 
                 _searchState.value = SearchState.Computing(0, 0, "正在匹配…")
                 var matches = finder.findMatchesForSample(
