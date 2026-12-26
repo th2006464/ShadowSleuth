@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="18.5"
+        android:translateY="19.2">
+        <path
+            android:name="shadow"
+            android:fillColor="#65EFDB"
+            android:fillType="evenOdd"
+            android:pathData="M13.5 40.1 C12.6 39.35 11.98 38.14 11.66 36.86 L8.8 25.42 C7.69 20.98 10.36 16.59 14.8 15.48 L38.12 9.65 C42.35 8.59 46.44 11.43 47.46 15.5 H23 A9.5 9.5 0 0 0 13.5 25 Z" />
+        <path
+            android:name="photo"
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M16 25 A7 7 0 0 1 23 18 H48 A7 7 0 0 1 55 25 V32.4954 A15 15 0 0 0 30.2338 39.4338 L28.6 37.8 Q26.4 35.6 24.2 37.8 L20.5 41.5 V46 Q20.5 49.5 24 49.5 H30.9964 A15 15 0 0 0 34.0868 54 H23 A7 7 0 0 1 16 47 Z" />
+        <path
+            android:name="sun"
+            android:fillColor="#FFB71B"
+            android:fillType="evenOdd"
+            android:pathData="M22.08 27.8 a4.12 4.12 0 1 1 8.24 0 a4.12 4.12 0 1 1 -8.24 0Z" />
+        <path
+            android:name="peak"
+            android:fillColor="#65EFDB"
+            android:fillType="evenOdd"
+            android:pathData="M36.6294 46.3706 L42.45 40.55 Q44.7 38.3 46.95 40.55 L52.7706 46.3706 A8.6 8.6 0 0 1 36.6294 46.3706 Z" />
+        <path
+            android:name="lens"
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M55.4912 49.6091 L58.491 52.609 A3.24 3.24 0 0 1 53.909 57.191 L50.9091 54.1912 A12.45 12.45 0 1 1 55.4912 49.6091 Z M36.4 43.4 a8.3 8.3 0 1 1 16.6 0 a8.3 8.3 0 1 1 -16.6 0Z" />
+    </group>
+</vector>
